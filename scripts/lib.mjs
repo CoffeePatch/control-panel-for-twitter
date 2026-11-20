@@ -11,7 +11,7 @@ export function createBrowserAction() {
 
 export function getEdition() {
   const { values } = parseArgs({
-    options: { edition: { type: 'string', default: 'v4' } },
+    options: { edition: { type: 'string', default: 'v5' } },
     allowPositionals: true,
     strict: false,
   })
@@ -45,7 +45,7 @@ export function clean(options = {}) {
  * @param {{dryRun?: boolean, local?: boolean, edition?: 'v4' | 'v5'}} [options]
  */
 export function copy(manifestVersion, options = {}) {
-  const { dryRun = false, local = false, edition = 'v4' } = options
+  const { dryRun = false, local = false, edition = 'v5' } = options
   if (local && edition != 'v5') throw new Error('--local requires --edition=v5')
   const mvFileRegExp = new RegExp(`\\.mv${manifestVersion}\\.`)
   const manifestFile = `manifest${edition == 'v4' ? '.v4' : ''}.mv${manifestVersion}.json`

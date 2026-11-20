@@ -53,6 +53,8 @@ for (const translationId of [
   'backupAndRestoreOptions',
   'customTheme',
   'developerOptions',
+  'downloadFilenameFormat',
+  'downloadSubfolder',
   'downloadsOptions',
   'downloadSubfolderInfo',
   'features',
@@ -70,6 +72,7 @@ for (const translationId of [
   'sidebar',
   'sortRepliesInfo',
   'tweetsAndRepliesOptions',
+  'videoDiagnosticsOptions',
   'xFeaturesOptions',
 ]) {
   const $el = document.getElementById(translationId)
@@ -601,7 +604,8 @@ function onCustomThemeInput(e) {
 function onFormChanged(/** @type {Event} */ e) {
   if (
     e.target instanceof HTMLTextAreaElement ||
-    (e.target instanceof HTMLInputElement && ['file', 'text', 'search'].includes(e.target.type))
+    (e.target instanceof HTMLInputElement &&
+      (['file', 'search'].includes(e.target.type) || e.target.name === 'customTheme'))
   )
     return
 

@@ -256,3 +256,29 @@ test('rejects legacy backup with invalid setting value', () => {
     },
   ])
 })
+
+test.each([
+  ['default', false],
+  ['grid', true],
+  ['full', true],
+])(
+  'mediaView=%s synchronizes revertMediaCarousel=%s across schema conversions',
+  (mediaView, expectedRevert) => {
+    const payload = {
+      format: 'TweetEnhc Settings',
+      version: 1,
+      settings: {
+        mediaView,
+        downloadFilenameFormat: '{yyyy}-{username}-{tweet_id}',
+        downloadSubfolder: 'CustomFolder',
+      },
+    }
+    const result = validateSettingsJson(JSON.stringify(payload))
+    expect(result.issues).toEqual([])
+    expect(result.settings).not.toBeNull()
+    expect(result.settings?.mediaView).toBe(mediaView)
+    expect(result.settings?.revertMediaCarousel).toBe(expectedRevert)
+    expect(result.settings?.downloadFilenameFormat).toBe('{yyyy}-{username}-{tweet_id}')
+    expect(result.settings?.downloadSubfolder).toBe('CustomFolder')
+  },
+)

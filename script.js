@@ -10236,16 +10236,11 @@ const configureFeatureFlags = (() => {
         'responsive_web_nfl_enabled',
         'responsive_web_nhl_enabled',
       ].includes(flag)) return false
-      if (
-        (settings.mediaView === 'grid' || settings.revertMediaCarousel) &&
-        flag == 'rweb_media_carousel_enabled'
-      )
-        return false
-      if (
-        (settings.mediaView === 'default' || settings.mediaView === 'full') &&
-        flag == 'rweb_media_carousel_enabled'
-      )
-        return true
+      if (flag == 'rweb_media_carousel_enabled') {
+        if (settings.mediaView === 'grid' || settings.mediaView === 'full') return false
+        if (settings.mediaView === 'default') return true
+        if (settings.revertMediaCarousel) return false
+      }
       if (settings.revertProfileTabs && flag == 'responsive_web_profile_redesign_enabled') return false
       if (settings.revertTwemoji && flag == 'responsive_web_native_emojis_enabled') return false
       return isTrue(flag)

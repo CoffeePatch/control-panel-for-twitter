@@ -84,6 +84,13 @@
             <option value="separate"></option>
           </options-select>
         </section>
+        <section class="option select">
+          <options-select name="tweetTranslation" info>
+            <option value="off"></option>
+            <option value="manual"></option>
+            <option value="auto"></option>
+          </options-select>
+        </section>
         <section class="option checkbox rweb">
           <options-toggle name="mutableQuoteTweets"></options-toggle>
           <details id="hideQuotesFromDetails">
@@ -270,8 +277,16 @@
         <section class="option checkbox">
           <options-toggle name="dropdownMenuFontWeight"></options-toggle>
         </section>
-        <section class="option checkbox rweb">
-          <options-toggle name="revertMediaCarousel"></options-toggle>
+        <section class="option select rweb">
+          <options-select name="mediaView" info-id="mediaViewInfo">
+            <option value="default"></option>
+            <option value="grid"></option>
+            <option value="full"></option>
+          </options-select>
+          <p id="mediaViewInfo" class="option-description"></p>
+        </section>
+        <section class="option checkbox rweb mediaViewDefault">
+          <options-toggle name="enableMediaDrag" info></options-toggle>
         </section>
         <section class="option checkbox rweb">
           <options-toggle name="revertProfileTabs"></options-toggle>
@@ -359,6 +374,94 @@
         </section>
         <section class="option checkbox rweb">
           <options-toggle name="bypassAgeVerification"></options-toggle>
+        </section>
+      </div>
+    </section>
+    <!-- #endregion -->
+    <!-- #region Media downloads -->
+    <section class="group labelled collapsible">
+      <label class="group-label" data-collapse-id="downloads">
+        <svg class="group-disclosure" xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" aria-hidden="true">
+          <path d="m6.24 8.999 3.614-3.613a.498.498 0 0 0 0-.707.5.5 0 0 0-.707 0L5.999 7.826 2.854 4.68a.5.5 0 0 0-.707.707L5.759 9l.481-.001z"/>
+        </svg>
+        <span id="downloadsOptions">Media downloads</span>
+      </label>
+      <div class="options">
+        <section class="option checkbox">
+          <options-toggle name="downloadMedia"></options-toggle>
+          <div class="sub-options downloadingMedia">
+            <section class="option select">
+              <options-select name="downloadIconPosition">
+                <option value="left"></option>
+                <option value="right"></option>
+              </options-select>
+            </section>
+            <section class="option select">
+              <options-select name="downloadVideoQuality">
+                <option value="highest"></option>
+                <option value="lowest"></option>
+              </options-select>
+            </section>
+            <section class="option text downloadFilenameSection">
+              <label class="option-row" for="option-downloadFilenameFormat">
+                <span class="option-label" id="downloadFilenameFormat">Filename format</span>
+                <input type="text" name="downloadFilenameFormat" id="option-downloadFilenameFormat" spellcheck="false" autocomplete="off" placeholder="{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}">
+              </label>
+              <div class="token-helper">
+                <span class="token-helper-title">Available arguments:</span>
+                <div class="token-group">
+                  <span class="token-group-title">Date</span>
+                  <div class="token-buttons">
+                    <button type="button" class="token-btn" data-token="{yyyy}">{yyyy}</button>
+                    <button type="button" class="token-btn" data-token="{yy}">{yy}</button>
+                    <button type="button" class="token-btn" data-token="{mm}">{mm}</button>
+                    <button type="button" class="token-btn" data-token="{m}">{m}</button>
+                    <button type="button" class="token-btn" data-token="{dd}">{dd}</button>
+                    <button type="button" class="token-btn" data-token="{d}">{d}</button>
+                  </div>
+                </div>
+                <div class="token-group">
+                  <span class="token-group-title">Time</span>
+                  <div class="token-buttons">
+                    <button type="button" class="token-btn" data-token="{hh}">{hh}</button>
+                    <button type="button" class="token-btn" data-token="{h}">{h}</button>
+                    <button type="button" class="token-btn" data-token="{MM}">{MM}</button>
+                    <button type="button" class="token-btn" data-token="{ss}">{ss}</button>
+                    <button type="button" class="token-btn" data-token="{ms}">{ms}</button>
+                  </div>
+                </div>
+                <div class="token-group">
+                  <span class="token-group-title">Tweet</span>
+                  <div class="token-buttons">
+                    <button type="button" class="token-btn" data-token="{author}">{author}</button>
+                    <button type="button" class="token-btn" data-token="{username}">{username}</button>
+                    <button type="button" class="token-btn" data-token="{title}">{title}</button>
+                    <button type="button" class="token-btn" data-token="{tweet_id}">{tweet_id}</button>
+                  </div>
+                </div>
+                <div class="token-group">
+                  <span class="token-group-title">Media</span>
+                  <div class="token-buttons">
+                    <button type="button" class="token-btn" data-token="{type}">{type}</button>
+                  </div>
+                </div>
+                <div class="filename-preview-row">
+                  <span class="filename-preview-label">Preview:</span>
+                  <span id="filenamePreview" class="filename-preview-text"></span>
+                </div>
+                <div class="filename-reset-row">
+                  <button type="button" id="resetFilenameFormatBtn" class="reset-btn">Reset to default</button>
+                </div>
+              </div>
+            </section>
+            <section class="option text">
+              <label class="option-row" for="option-downloadSubfolder">
+                <span class="option-label" id="downloadSubfolder">Download subfolder</span>
+                <input type="text" name="downloadSubfolder" id="option-downloadSubfolder" placeholder="e.g. Twitter">
+              </label>
+              <p class="option-description" id="downloadSubfolderInfo">Folder path within your browser's Downloads folder (leave empty for default)</p>
+            </section>
+          </div>
         </section>
       </div>
     </section>
@@ -694,6 +797,28 @@
         </section>
         <section class="option action pro">
           <options-button name="openDebugTrace" label="Extensions Pro sync trace" button="Open"></options-button>
+        </section>
+      </div>
+    </section>
+    <section class="group labelled collapsible">
+      <label class="group-label" data-collapse-id="videoDiagnostics">
+        <svg class="group-disclosure" xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" aria-hidden="true">
+          <path d="m6.24 8.999 3.614-3.613a.498.498 0 0 0 0-.707.5.5 0 0 0-.707 0L5.999 7.826 2.854 4.68a.5.5 0 0 0-.707.707L5.759 9l.481-.001z"/>
+        </svg>
+        <span id="videoDiagnosticsOptions">Video Layout Diagnostics</span>
+      </label>
+      <div class="options">
+        <section class="option checkbox">
+          <options-toggle name="videoLayoutDiagnostics" info></options-toggle>
+        </section>
+        <section class="option action">
+          <div id="videoDiagnosticsCount" style="margin: 4px 12px 8px; font-size: 13px; color: var(--color-text-secondary, #71767b);">
+            0 incidents recorded
+          </div>
+          <options-button name="exportVideoDiagnostics" label="Export diagnostic report" button="Export"></options-button>
+        </section>
+        <section class="option action">
+          <options-button name="clearVideoDiagnostics" label="Clear diagnostic records" button="Clear"></options-button>
         </section>
       </div>
     </section>

@@ -96,6 +96,12 @@
   "enableCustomCss": {
     "message": "Custom CSS"
   },
+  "enableMediaDrag": {
+    "message": "Enable media drag"
+  },
+  "enableMediaDragInfo": {
+    "message": "Allow mouse click-and-drag to browse media horizontally"
+  },
   "enabled": {
     "message": "Enabled"
   },
@@ -381,6 +387,12 @@
   "lightModeTheme": {
     "message": "Light mode theme"
   },
+  "mediaView": {
+    "message": "Media view"
+  },
+  "mediaViewInfo": {
+    "message": "Choose how multi-image posts are displayed"
+  },
   "mutableQuoteTweets": {
     "message": "Enable muting of Quote Tweets"
   },
@@ -446,6 +458,12 @@
   },
   "option_dim": {
     "message": "Dim"
+  },
+  "option_full": {
+    "message": "Full View"
+  },
+  "option_grid": {
+    "message": "Old Twitter"
   },
   "option_hide": {
     "description": "Option for hiding things",
@@ -654,6 +672,14 @@
   "uninvertFollowButtons": {
     "message": "Uninvert Follow buttons"
   },
+  "retiredSettings": {
+    "message": "Some settings from an older version are no longer supported and were skipped: $KEYS$.",
+    "placeholders": {
+      "KEYS": {
+        "content": "$1"
+      }
+    }
+  },
   "unknownSettings": {
     "message": "This file contains settings this version does not recognise: $KEYS$. Update the extension before importing it.",
     "placeholders": {
@@ -674,5 +700,68 @@
   },
   "xFixesOptions": {
     "message": "X fixes"
+  },
+  "option_off": {
+    "message": "Off"
+  },
+  "option_manual": {
+    "message": "Manual"
+  },
+  "option_auto": {
+    "message": "Auto"
+  },
+  "tweetTranslation": {
+    "message": "Tweet translation"
+  },
+  "tweetTranslationInfo": {
+    "message": "Translate tweets to English using X's native Grok translation service"
+  },
+  "videoDiagnosticsOptions": {
+    "message": "Video Layout Diagnostics"
+  },
+  "videoLayoutDiagnostics": {
+    "message": "Enable video layout diagnostics"
+  },
+  "videoLayoutDiagnosticsInfo": {
+    "message": "Capture geometry and timing diagnostics for video posts when sizing anomalies occur. No personal data or tweet text is captured."
+  },
+  "exportVideoDiagnostics": {
+    "message": "Export diagnostic report"
+  },
+  "clearVideoDiagnostics": {
+    "message": "Clear diagnostic records"
+  },
+  "downloadsOptions": {
+    "message": "Media downloads"
+  },
+  "downloadMedia": {
+    "message": "Show download button on media"
+  },
+  "downloadFilenameFormat": {
+    "message": "Filename format"
+  },
+  "downloadSubfolder": {
+    "message": "Download subfolder"
+  },
+  "downloadSubfolderInfo": {
+    "message": "Folder path within your browser's Downloads folder (leave empty for default)"
+  },
+  "downloadVideoQuality": {
+    "message": "Preferred video quality"
+  },
+  "downloadIconPosition": {
+    "message": "Download button position"
+  },
+  "option_highest": {
+    "message": "Highest quality"
+  },
+  "option_lowest": {
+    "message": "Lowest quality"
+  },
+  "option_left": {
+    "message": "Left"
+  },
+  "option_right": {
+    "message": "Right"
   }
 }

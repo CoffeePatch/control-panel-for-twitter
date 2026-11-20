@@ -5,6 +5,7 @@ import {
   createSettingsExport,
   SETTINGS_SCHEMA_VERSION,
   validateSettingsExport,
+  validateSettingsJson,
 } from '../schemas.js'
 
 test.each(['4.99.0', '5.0.0'])('round-trips all settings exported by %s', (version) => {
@@ -95,4 +96,163 @@ test('rejects an unversioned debugging export', () => {
   expect(validateSettingsExport({ version: '4.998.0', settings: { hideGrok: true } }).error).toBe(
     'invalidSettingsSchemaVersion',
   )
+})
+
+test('converts and validates legacy v4 TweetEnhc Settings backup with supported settings', () => {
+  const legacyBackup = {
+    format: 'TweetEnhc Settings',
+    version: 1,
+    exportedAt: '2026-11-16T04:00:00.000Z',
+    settings: {
+      alwaysUseLatestTweets: false,
+      twitterBlueChecks: 'dim',
+      replaceLogo: false,
+      hideGrokNav: false,
+      hideForYouTimeline: false,
+      tweetTranslation: 'auto',
+      videoLayoutDiagnostics: true,
+      downloadMedia: true,
+      downloadVideoQuality: 'highest',
+      downloadIconPosition: 'left',
+      downloadFilenameFormat: '{yyyy}-{mm}-{dd}-{username}-{tweet_id}',
+      downloadSubfolder: 'Twitter',
+    },
+  }
+
+  const result = validateSettingsJson(JSON.stringify(legacyBackup))
+  expect(result.issues).toEqual([])
+  expect(result.settings).not.toBeNull()
+  expect(result.settings?.defaultToFollowing).toBe(false)
+  expect(result.settings?.premiumBlueChecks).toBe('replace')
+  expect(result.settings?.revertXBranding).toBe(false)
+  expect(result.settings?.hideGrok).toBe(false)
+  expect(result.settings?.hideForYouTimeline).toBe(false)
+  expect(result.settings?.tweetTranslation).toBe('auto')
+  expect(result.settings?.videoLayoutDiagnostics).toBe(true)
+  expect(result.settings?.downloadMedia).toBe(true)
+  expect(result.settings?.downloadVideoQuality).toBe('highest')
+  expect(result.settings?.downloadIconPosition).toBe('left')
+  expect(result.settings?.downloadFilenameFormat).toBe('{yyyy}-{mm}-{dd}-{username}-{tweet_id}')
+  expect(result.settings?.downloadSubfolder).toBe('Twitter')
+  expect(result.settings?.cleanTweetLinks).toBe(DEFAULT_SETTINGS.cleanTweetLinks)
+})
+
+test('restores legacy backup with retired v4 settings and reports warning', () => {
+  const legacyBackup = {
+    format: 'TweetEnhc Settings',
+    version: 1,
+    exportedAt: '2026-11-16T04:00:00.000Z',
+    settings: {
+      alwaysUseLatestTweets: false,
+      autoExpandCaptions: true,
+      timelineAlignment: 'center',
+      showLabels: 'always',
+      openSelectedLinksInNewTab: true,
+      mediaView: 'grid',
+    },
+  }
+
+  const result = validateSettingsJson(JSON.stringify(legacyBackup))
+  expect(result.settings).not.toBeNull()
+  expect(result.settings?.defaultToFollowing).toBe(false)
+  expect(result.settings?.mediaView).toBe('grid')
+  expect(result.settings?.revertMediaCarousel).toBe(true)
+  expect(result.issues).toEqual([
+    {
+      code: 'retiredSettings',
+      detail: 'autoExpandCaptions, timelineAlignment, showLabels, openSelectedLinksInNewTab',
+    },
+  ])
+})
+
+test('rejects legacy backup with genuinely unknown settings', () => {
+  const legacyBackup = {
+    format: 'TweetEnhc Settings',
+    version: 1,
+    exportedAt: '2026-11-16T04:00:00.000Z',
+    settings: {
+      alwaysUseLatestTweets: false,
+      unknownFutureFlag: true,
+    },
+  }
+
+  const result = validateSettingsJson(JSON.stringify(legacyBackup))
+  expect(result.settings).toBeNull()
+  expect(result.issues).toEqual([
+    {
+      code: 'unknownSettings',
+      detail: 'unknownFutureFlag',
+    },
+  ])
+})
+
+test('restores legacy backup containing all 12 known retired v4 settings', () => {
+  const legacyBackup = {
+    format: 'TweetEnhc Settings',
+    version: 1,
+    exportedAt: '2026-11-16T04:00:00.000Z',
+    settings: {
+      hideForYouTimeline: false,
+      autoExpandCaptions: true,
+      timelineAlignment: 'center',
+      showLabels: 'always',
+      openSelectedLinksInNewTab: true,
+      removeTimelineBorders: true,
+      removeTweetBorders: true,
+      hideStickyHeader: true,
+      centerNavigation: true,
+      collapsibleSearch: true,
+      restoreTweetSource: true,
+      tweakNewLayout: true,
+      hideToggleNavigation: true,
+    },
+  }
+
+  const result = validateSettingsJson(JSON.stringify(legacyBackup))
+  expect(result.settings).not.toBeNull()
+  expect(result.settings?.hideForYouTimeline).toBe(false)
+  expect(result.issues).toEqual([
+    {
+      code: 'retiredSettings',
+      detail:
+        'autoExpandCaptions, timelineAlignment, showLabels, openSelectedLinksInNewTab, removeTimelineBorders, removeTweetBorders, hideStickyHeader, centerNavigation, collapsibleSearch, restoreTweetSource, tweakNewLayout, hideToggleNavigation',
+    },
+  ])
+})
+
+test('converts and validates legacy raw JSON settings', () => {
+  const rawSettings = {
+    hideForYouTimeline: false,
+    retweets: 'separate',
+    cleanTweetLinks: true,
+    tweetTranslation: 'manual',
+    alwaysUseLatestTweets: true,
+  }
+
+  const result = validateSettingsJson(JSON.stringify(rawSettings))
+  expect(result.issues).toEqual([])
+  expect(result.settings).not.toBeNull()
+  expect(result.settings?.defaultToFollowing).toBe(true)
+  expect(result.settings?.hideForYouTimeline).toBe(false)
+  expect(result.settings?.retweets).toBe('separate')
+})
+
+test('rejects legacy backup with invalid setting value', () => {
+  const legacyBackup = {
+    format: 'TweetEnhc Settings',
+    version: 1,
+    settings: {
+      hideForYouTimeline: 'not-a-boolean',
+      darkModeTheme: 'invalidTheme',
+    },
+  }
+
+  const result = validateSettingsJson(JSON.stringify(legacyBackup))
+  expect(result.settings).toBeNull()
+  expect(result.issues).toEqual([
+    {
+      code: 'invalidSettings',
+      detail: 'darkModeTheme, hideForYouTimeline',
+    },
+  ])
 })

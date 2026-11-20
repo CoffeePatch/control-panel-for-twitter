@@ -53,10 +53,13 @@ for (const translationId of [
   'backupAndRestoreOptions',
   'customTheme',
   'developerOptions',
+  'downloadsOptions',
+  'downloadSubfolderInfo',
   'features',
   'featuresDisabledInfo',
   'hideNavigationItemsOptions',
   'homeTimelineOptions',
+  'mediaViewInfo',
   'mutedWords',
   'mutedWordsInfo',
   'needMoreRoom',
@@ -557,7 +560,15 @@ function renderSettingsImportResult(result) {
     $importMessages.replaceChildren()
     return
   }
-  const messages = result.issues.map(({ code, detail }) => chrome.i18n.getMessage(code, detail))
+  const issues =
+    result.issues && result.issues.length > 0
+      ? result.issues
+      : result.success
+        ? settingsTransfer.lastImportIssues || []
+        : []
+  const messages = issues.map(
+    ({ code, detail }) => chrome.i18n.getMessage(code, detail) || `${code}: ${detail}`,
+  )
   $importMessages.replaceChildren(
     h(
       'span',
@@ -567,7 +578,10 @@ function renderSettingsImportResult(result) {
         { class: ['font-bold', result.success ? 'text-success' : 'text-error'] },
         chrome.i18n.getMessage(result.success ? 'settingsImported' : 'settingsNotImported'),
       ),
-      messages.length > 0 && ['\n\n', h('span', { class: 'text-error' }, messages.join('\n\n'))],
+      messages.length > 0 && [
+        '\n\n',
+        h('span', { class: result.success ? 'text-warning' : 'text-error' }, messages.join('\n\n')),
+      ],
     ),
   )
 }
@@ -616,6 +630,12 @@ function onFormChanged(/** @type {Event} */ e) {
     }
   } else {
     config.settings[$el.name] = changedSettings[$el.name] = $el.value
+  }
+
+  // Keep revertMediaCarousel in sync with mediaView for upstream engine compatibility
+  if (changedSettings.mediaView) {
+    const isReverted = changedSettings.mediaView === 'grid' || changedSettings.mediaView === 'full'
+    config.settings.revertMediaCarousel = changedSettings.revertMediaCarousel = isReverted
   }
 
   // Apply other settings changes based on input
@@ -680,6 +700,54 @@ function clearMutedWordsError() {
 /** @type {() => void} */
 let cancelPendingMutedWordsError
 
+function updateVideoDiagnosticsCount() {
+  const $count = document.getElementById('videoDiagnosticsCount')
+  if (!$count) return
+  chrome.storage.local.get(['cpft_video_diagnostic_incidents'], (stored) => {
+    const incidents = Array.isArray(stored.cpft_video_diagnostic_incidents)
+      ? stored.cpft_video_diagnostic_incidents
+      : []
+    $count.textContent = `${incidents.length} incident${incidents.length === 1 ? '' : 's'} recorded`
+  })
+}
+
+function exportVideoDiagnosticsReport() {
+  chrome.storage.local.get(['cpft_video_diagnostic_incidents'], (stored) => {
+    const incidents = Array.isArray(stored.cpft_video_diagnostic_incidents)
+      ? stored.cpft_video_diagnostic_incidents
+      : []
+    const manifestVersion = chrome.runtime.getManifest?.()?.version || '5.0.0'
+    const report = {
+      title: 'CPFT Video Layout Diagnostics Report',
+      timestamp: new Date().toISOString(),
+      extensionVersion: manifestVersion,
+      configSummary: {
+        videoLayoutDiagnostics: config.settings.videoLayoutDiagnostics,
+        tweetTranslation: config.settings.tweetTranslation,
+      },
+      incidentCount: incidents.length,
+      incidents,
+    }
+    const jsonStr = JSON.stringify(report, null, 2)
+    const blob = new Blob([jsonStr], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    a.download = `cpft-video-diagnostics-${ts}.json`
+    a.href = url
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  })
+}
+
+function clearVideoDiagnosticsRecords() {
+  chrome.storage.local.set({ cpft_video_diagnostic_incidents: [] }, () => {
+    updateVideoDiagnosticsCount()
+  })
+}
+
 /**
  * Listen for storage changes while the options page is open and update its
  * controls to reflect them. We only store settings the user has interacted
@@ -697,6 +765,9 @@ function onStorageChanged(storageChanges) {
       ...DEFAULT_SETTINGS,
       .../** @type {Partial<import('./types').UserSettings>} */ (settingsChanges),
     }
+  }
+  if (Object.hasOwn(storageChanges, 'cpft_video_diagnostic_incidents')) {
+    updateVideoDiagnosticsCount()
   }
   applyConfig()
 }
@@ -849,6 +920,7 @@ function updateDisplay() {
   $enabledToggle.setAttribute('aria-pressed', String(config.enabled))
   $enabledToggle.title = `${chrome.i18n.getMessage('extensionName')}: ${$enabledLabel.textContent}`
   $body.classList.toggle('disabledHomeTimeline', config.settings.disableHomeTimeline)
+  $body.classList.toggle('downloadingMedia', config.settings.downloadMedia)
   $body.classList.toggle('fullWidthContent', config.settings.fullWidthContent)
   $body.classList.toggle('hidingBookmarkButton', config.settings.hideBookmarkButton)
   $body.classList.toggle('hidingExploreNav', config.settings.hideExploreNav)
@@ -868,6 +940,7 @@ function updateDisplay() {
   $body.classList.toggle('showingSidebarContent', !config.settings.hideSidebarContent)
   $body.classList.toggle('sortingRepliesByLikes', config.settings.sortReplies == 'liked')
   $body.classList.toggle('restoringTwitterBranding', config.settings.revertXBranding)
+  $body.classList.toggle('mediaViewDefault', config.settings.mediaView === 'default')
   $body.classList.toggle('uninvertedFollowButtons', config.settings.uninvertFollowButtons)
   $displaySettingsLink.href = 'https://x.com/settings/display'
   updateProDisplay()
@@ -1086,6 +1159,202 @@ function updateTabsDisplay() {
 
 //#endregion
 
+//#region Media download
+function normalizeFilenameTemplate(format) {
+  if (typeof format !== 'string' || !format.trim()) {
+    return '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}'
+  }
+  const trimmed = format.trim()
+  if (trimmed === 'username_id') return '{username}_{tweet_id}'
+  if (trimmed === 'id') return '{tweet_id}'
+  if (trimmed === 'username_type_id') return '{username}_{type}_{tweet_id}'
+  return trimmed
+}
+
+function expandTokens(template, metadata = {}) {
+  const sourceDate = metadata.downloadTimestamp ?? metadata.timestamp
+  let d = sourceDate instanceof Date ? sourceDate : sourceDate ? new Date(sourceDate) : new Date()
+  if (Number.isNaN(d.getTime())) d = new Date()
+
+  const tokenMap = {
+    '{yyyy}': String(d.getFullYear()),
+    '{yy}': String(d.getFullYear()).slice(-2),
+    '{mm}': String(d.getMonth() + 1).padStart(2, '0'),
+    '{m}': String(d.getMonth() + 1),
+    '{dd}': String(d.getDate()).padStart(2, '0'),
+    '{d}': String(d.getDate()),
+    '{hh}': String(d.getHours()).padStart(2, '0'),
+    '{h}': String(d.getHours()),
+    '{MM}': String(d.getMinutes()).padStart(2, '0'),
+    '{ss}': String(d.getSeconds()).padStart(2, '0'),
+    '{ms}': String(d.getMilliseconds()).padStart(3, '0'),
+    '{author}': metadata.author != null ? String(metadata.author) : '',
+    '{username}': metadata.username != null ? String(metadata.username) : '',
+    '{title}': metadata.title != null ? String(metadata.title) : '',
+    '{tweet_id}': metadata.tweetId != null ? String(metadata.tweetId) : '',
+    '{type}': metadata.type != null ? String(metadata.type) : 'media',
+  }
+
+  return template.replace(
+    /\{(yyyy|yy|mm|m|dd|d|hh|h|MM|ss|ms|author|username|title|tweet_id|type)\}/g,
+    (match) => {
+      return tokenMap[match] !== undefined ? tokenMap[match] : match
+    },
+  )
+}
+
+function sanitizeFilenameBase(str) {
+  if (typeof str !== 'string') return ''
+  let sanitized = str
+    .replace(/[\r\n\t]+/g, ' ')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: sanitize filenames and paths
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, '')
+    .replace(/[/\\:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/_+/g, '_')
+    .replace(/^[\s._]+|[\s._]+$/g, '')
+    .trim()
+
+  const MAX_FILENAME_BASE_LENGTH = 180
+  if (sanitized.length > MAX_FILENAME_BASE_LENGTH) {
+    sanitized = sanitized
+      .slice(0, MAX_FILENAME_BASE_LENGTH)
+      .replace(/^[\s._]+|[\s._]+$/g, '')
+      .trim()
+  }
+
+  return sanitized
+}
+
+function generateMediaFilename(
+  metadataOrUser,
+  tweetIdOrIndex,
+  indexOrTotal,
+  totalOrExt,
+  extOrType,
+  mediaTypeOrFormat,
+  formatOrTemplate,
+) {
+  let metadata = {}
+  let index = 0
+  let total = 1
+  let ext = 'mp4'
+  let rawTemplate = '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}'
+
+  if (typeof metadataOrUser === 'object' && metadataOrUser !== null) {
+    metadata = { ...metadataOrUser }
+    index = Number(tweetIdOrIndex) || 0
+    total = Number(indexOrTotal) || 1
+    ext = totalOrExt || 'mp4'
+    rawTemplate = extOrType || '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}'
+  } else {
+    const username = metadataOrUser || 'user'
+    const tweetId = tweetIdOrIndex || ''
+    index = Number(indexOrTotal) || 0
+    total = Number(totalOrExt) || 1
+    ext = extOrType || 'mp4'
+    const mediaType = mediaTypeOrFormat || 'media'
+    rawTemplate = formatOrTemplate || '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}'
+
+    metadata = {
+      author: username,
+      username,
+      tweetId,
+      type: mediaType,
+      title: '',
+      downloadTimestamp: new Date(),
+    }
+  }
+
+  if (!metadata.downloadTimestamp && !metadata.timestamp) {
+    metadata.downloadTimestamp = new Date()
+  }
+
+  const template = normalizeFilenameTemplate(rawTemplate)
+  const expanded = expandTokens(template, metadata)
+  const sanitized = sanitizeFilenameBase(expanded)
+
+  let base = sanitized
+  if (!base) {
+    const fallbackUser =
+      sanitizeFilenameBase(metadata.username || metadata.author || 'twitter_user') || 'twitter_user'
+    const fallbackId = metadata.tweetId || `${Date.now()}`
+    base = `${fallbackUser}_${fallbackId}`
+  }
+
+  const indexStr = total > 1 ? `_${String(index + 1).padStart(2, '0')}` : ''
+  const cleanExt = String(ext || 'mp4')
+    .replace(/^\.+/, '')
+    .toLowerCase()
+
+  const hasExt = new RegExp(`\\.${cleanExt}$`, 'i').test(base)
+  const baseWithoutExt = hasExt ? base.slice(0, -(cleanExt.length + 1)) : base
+
+  return `${baseWithoutExt}${indexStr}.${cleanExt}`
+}
+
+const SAMPLE_METADATA = {
+  author: 'Elon Musk',
+  username: '@elonmusk',
+  title: 'Starship flight test',
+  tweetId: '183204928139785682',
+  type: 'video',
+  downloadTimestamp: new Date('2026-09-06T22:31:45.037'),
+}
+
+function updateFilenamePreview() {
+  const $input = /** @type {HTMLInputElement | null} */ (
+    $form.elements.namedItem('downloadFilenameFormat')
+  )
+  const $preview = document.getElementById('filenamePreview')
+  if (!$input || !$preview) return
+  const template = $input.value || '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}'
+  $preview.textContent = generateMediaFilename(SAMPLE_METADATA, 0, 1, 'mp4', template)
+}
+
+function setupFilenameFormatControls() {
+  const $input = /** @type {HTMLInputElement | null} */ (
+    $form.elements.namedItem('downloadFilenameFormat')
+  )
+  if (!$input) return
+
+  $input.addEventListener('input', () => {
+    updateFilenamePreview()
+  })
+
+  const $tokenHelper = document.querySelector('.token-helper')
+  if ($tokenHelper) {
+    $tokenHelper.addEventListener('click', (e) => {
+      const $btn = /** @type {HTMLElement | null} */ (e.target)?.closest('.token-btn')
+      if (!$btn) return
+      const token = $btn.getAttribute('data-token')
+      if (!token) return
+
+      const start = $input.selectionStart ?? $input.value.length
+      const end = $input.selectionEnd ?? $input.value.length
+      const val = $input.value
+      $input.value = val.slice(0, start) + token + val.slice(end)
+      const newCursor = start + token.length
+      $input.setSelectionRange(newCursor, newCursor)
+      $input.focus()
+
+      updateFilenamePreview()
+      $input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
+
+  const $resetBtn = document.getElementById('resetFilenameFormatBtn')
+  if ($resetBtn) {
+    $resetBtn.addEventListener('click', () => {
+      $input.value = '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}'
+      $input.focus()
+      updateFilenamePreview()
+      $input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
+}
+//#endregion
+
 //#region Main
 async function main() {
   /** @type {Partial<import("./types").StoredConfig>} */
@@ -1139,6 +1408,19 @@ async function main() {
   if (config.settings.mutedWordsError) {
     showMutedWordsError(validateMuteRegExps(config.settings.mutedWords))
   }
+
+  const $exportVideoDiag = document.getElementById('exportVideoDiagnostics')
+  if ($exportVideoDiag) {
+    $exportVideoDiag.addEventListener('click', exportVideoDiagnosticsReport)
+  }
+  const $clearVideoDiag = document.getElementById('clearVideoDiagnostics')
+  if ($clearVideoDiag) {
+    $clearVideoDiag.addEventListener('click', clearVideoDiagnosticsRecords)
+  }
+  updateVideoDiagnosticsCount()
+
+  setupFilenameFormatControls()
+  updateFilenamePreview()
 
   chrome.storage.onChanged.addListener(onStorageChanged)
 

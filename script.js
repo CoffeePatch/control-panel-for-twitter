@@ -89,7 +89,9 @@ const DEFAULT_SETTINGS = {
   restoreOtherInteractionLinks: true,
   restoreQuoteTweetsLink: true,
   retweets: 'separate',
-  revertMediaCarousel: true,
+  mediaView: 'default',
+  enableMediaDrag: false,
+  revertMediaCarousel: false,
   revertProfileTabs: false,
   revertTwemoji: true,
   revertXBranding: true,
@@ -102,9 +104,16 @@ const DEFAULT_SETTINGS = {
   showPremiumReplyGovernment: true,
   sortReplies: 'relevant',
   themeFollowButtons: true,
+  tweetTranslation: 'manual',
   tweakQuoteTweetsPage: true,
   unblurSensitiveContent: false,
   uninvertFollowButtons: true,
+  videoLayoutDiagnostics: false,
+  downloadMedia: true,
+  downloadFilenameFormat: '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}',
+  downloadSubfolder: '',
+  downloadVideoQuality: 'highest',
+  downloadIconPosition: 'left',
   // Desktop only
   addUserHoverCardAccountLocation: true,
   fullWidthContent: false,
@@ -764,9 +773,14 @@ const locales = {
     SHARED_TWEETS: 'Shared Tweets',
     SHOW: 'Show',
     SHOW_MORE_REPLIES: 'Show more replies',
+    SHOW_ORIGINAL: 'Show original',
+    SHOW_TRANSLATION: 'Show translation',
     SHOW_TWEETS: '{count, plural, one {Show # Tweet} other {Show # Tweets}}',
     SORT_BY: 'Sort by',
     SORT_REPLIES: 'Sort replies',
+    TRANSLATE_POST: 'Translate post',
+    TRANSLATING: 'Translating...',
+    TRANSLATION_FAILED: 'Translation failed',
     TURN_OFF_QUOTE_TWEETS: 'Turn off Quote Tweets',
     TURN_OFF_RETWEETS: 'Turn off Retweets',
     TURN_ON_RETWEETS: 'Turn on Retweets',
@@ -3242,6 +3256,9 @@ const ReplaceRegExps = {
 
 /** @enum {string} */
 const Svgs = {
+  SUCCESS_PATH: 'M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z',
+  DOWNLOAD_PATH:
+    'M12 2.5a.75.75 0 0 1 .75.75v10.19l3.72-3.72a.75.75 0 1 1 1.06 1.06l-5 5a.75.75 0 0 1-1.06 0l-5-5a.75.75 0 1 1 1.06-1.06l3.72 3.72V3.25A.75.75 0 0 1 12 2.5ZM3.75 18a.75.75 0 0 1 .75.75v1.5c0 .414.336.75.75.75h13.5a.75.75 0 0 1 .75-.75v-1.5a.75.75 0 0 1 1.5 0v1.5A2.25 2.25 0 0 1 18.75 22H5.25A2.25 2.25 0 0 1 3 19.75v-1.5a.75.75 0 0 1 .75-.75Z',
   TWITTER_BLUE_LOGO_PATH: 'M16.5 3H2v18h15c3.038 0 5.5-2.46 5.5-5.5 0-1.4-.524-2.68-1.385-3.65-.08-.09-.089-.22-.023-.32.574-.87.908-1.91.908-3.03C22 5.46 19.538 3 16.5 3zm-.796 5.99c.457-.05.892-.17 1.296-.35-.302.45-.684.84-1.125 1.15.004.1.006.19.006.29 0 2.94-2.269 6.32-6.421 6.32-1.274 0-2.46-.37-3.459-1 .177.02.357.03.539.03 1.057 0 2.03-.35 2.803-.95-.988-.02-1.821-.66-2.109-1.54.138.03.28.04.425.04.206 0 .405-.03.595-.08-1.033-.2-1.811-1.1-1.811-2.18v-.03c.305.17.652.27 1.023.28-.606-.4-1.004-1.08-1.004-1.85 0-.4.111-.78.305-1.11 1.113 1.34 2.775 2.22 4.652 2.32-.038-.17-.058-.33-.058-.51 0-1.23 1.01-2.22 2.256-2.22.649 0 1.235.27 1.647.7.514-.1.997-.28 1.433-.54-.168.52-.526.96-.992 1.23z',
   MUTE: '<g><path d="M18 6.59V1.2L8.71 7H5.5C4.12 7 3 8.12 3 9.5v5C3 15.88 4.12 17 5.5 17h2.09l-2.3 2.29 1.42 1.42 15.5-15.5-1.42-1.42L18 6.59zm-8 8V8.55l6-3.75v3.79l-6 6zM5 9.5c0-.28.22-.5.5-.5H8v6H5.5c-.28 0-.5-.22-.5-.5v-5zm6.5 9.24l1.45-1.45L16 19.2V14l2 .02v8.78l-6.5-4.06z"></path></g>',
   PROMOTED_PATH: 'M19.498 3h-15c-1.381 0-2.5 1.12-2.5 2.5v13c0 1.38 1.119 2.5 2.5 2.5h15c1.381 0 2.5-1.12 2.5-2.5v-13c0-1.38-1.119-2.5-2.5-2.5zm-3.502 12h-2v-3.59l-5.293 5.3-1.414-1.42L12.581 10H8.996V8h7v7z',
@@ -3254,6 +3271,7 @@ const Svgs = {
   X_HOME_ACTIVE_PATH: 'M10.059 2.593c1.175-.784 2.707-.784 3.882 0l6.5 4.333C21.415 7.575 22 8.668 22 9.838V18.5c0 1.933-1.567 3.5-3.5 3.5h-4.25v-5.25c0-1.243-1.007-2.25-2.25-2.25s-2.25 1.007-2.25 2.25V22H5.5C3.567 22 2 20.433 2 18.5V9.838c0-1.17.585-2.263 1.559-2.912l6.5-4.333z',
   X_HOME_INACTIVE_PATH: 'M20 9.838c0-.502-.25-.97-.668-1.248l-6.5-4.333c-.504-.336-1.16-.336-1.664 0l-6.5 4.333C4.251 8.868 4 9.336 4 9.838V18.5c0 .828.672 1.5 1.5 1.5h3v-3.5c0-1.933 1.567-3.5 3.5-3.5s3.5 1.567 3.5 3.5V20h3c.828 0 1.5-.672 1.5-1.5V9.838zm2 8.662c0 1.933-1.567 3.5-3.5 3.5h-5v-5.5c0-.829-.672-1.5-1.5-1.5s-1.5.671-1.5 1.5V22h-5C3.567 22 2 20.433 2 18.5V9.838c0-1.17.585-2.263 1.559-2.912l6.5-4.333c1.175-.784 2.707-.784 3.882 0l6.5 4.333C21.415 7.575 22 8.668 22 9.838V18.5z',
   PLUS_PATH: 'M10.938 4.5H9.9c-1.136 0-1.929 0-2.546.05-.605.05-.953.143-1.216.277-.564.288-1.023.747-1.31 1.31-.135.264-.228.612-.277 1.218C4.5 7.97 4.5 8.765 4.5 9.9v4.2c0 1.136 0 1.929.05 2.546.05.605.143.953.277 1.216.288.565.747 1.023 1.31 1.31.264.135.612.228 1.217.277.617.05 1.41.051 2.546.051h4.2c1.136 0 1.929 0 2.545-.05.606-.05.954-.143 1.217-.277.565-.288 1.023-.746 1.31-1.31.135-.264.228-.612.277-1.217.05-.617.051-1.41.051-2.546v-1.037h2V14.1c0 1.103.001 1.992-.058 2.709-.06.728-.185 1.368-.487 1.96-.48.941-1.245 1.707-2.185 2.186-.593.302-1.233.428-1.961.488-.718.058-1.606.057-2.71.057H9.9c-1.103 0-1.991.001-2.709-.058-.728-.06-1.368-.185-1.96-.487-.941-.48-1.707-1.245-2.186-2.185-.302-.593-.428-1.233-.487-1.961-.059-.718-.058-1.606-.058-2.71V9.9c0-1.103-.001-1.991.058-2.709.06-.728.185-1.368.487-1.96.48-.941 1.245-1.707 2.185-2.186.593-.302 1.233-.428 1.961-.487.718-.059 1.606-.058 2.71-.058h1.037v2z',
+  TRANSLATE_PATH: 'M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z',
 }
 
 //#region Themes
@@ -4296,6 +4314,22 @@ function patchRequests({patchUrl, shouldPatchBody, patchBody, patchResponse}) {
     }
     XMLHttpRequest.prototype.send = function(body) {
       let request = requests.get(this)
+      if (enabled && settings) {
+        this.addEventListener('load', function() {
+          try {
+            let reqUrl = request?.url || ''
+            if (
+              this.status === 200 &&
+              this.responseText &&
+              /(api\.)?(twitter|x)\.com\/(i\/api\/)?(2|graphql|1\.1)\//i.test(reqUrl)
+            ) {
+              extractAndCacheMediaFromResponse(this.responseText)
+            }
+          } catch (e) {
+            warn('Error extracting media from API response:', e)
+          }
+        })
+      }
       if (enabled && settings && typeof body == 'string' && request && shouldPatchBody(request.method, request.url)) body = patchBody(body)
       return send.call(this, body)
     }
@@ -4314,7 +4348,27 @@ function patchRequests({patchUrl, shouldPatchBody, patchBody, patchResponse}) {
         let result = request && patchedUrl != url
           ? originalFetch.call(this, new Request(patchedUrl, new Request(request, options)))
           : originalFetch.call(this, patchedUrl != url ? patchedUrl : input, options)
-        return patchResponse ? result.then(response => enabled && settings ? patchResponse(response, url, options?.headers ?? request?.headers) : response) : result
+        let intercepted = result.then(response => {
+          try {
+            if (
+              enabled &&
+              settings &&
+              response &&
+              response.ok &&
+              /(api\.)?(twitter|x)\.com\/(i\/api\/)?(2|graphql|1\.1)\//i.test(url)
+            ) {
+              let clone = response.clone()
+              clone
+                .text()
+                .then(text => {
+                  extractAndCacheMediaFromResponse(text)
+                })
+                .catch(() => {})
+            }
+          } catch {}
+          return response
+        })
+        return patchResponse ? intercepted.then(response => enabled && settings ? patchResponse(response, url, options?.headers ?? request?.headers) : response) : intercepted
       }
       if (patch && typeof init?.body == 'string') {
         let body = patchBody(init.body)
@@ -4446,6 +4500,2846 @@ function storeConfigChanges(changes) {
   channel.postMessage(changes)
 }
 //#endregion
+
+//#region Shared Helpers
+/** Matches the start of any individual Tweet URL, capturing the user and id */
+const URL_TWEET_BASE_RE = /^\/([a-zA-Z\d_]{1,20})\/status\/(\d+)/
+const URL_MEDIA_RE = /\/(?:photo|video)\/\d\/?$/
+
+/** @type {((tweetId: string) => any) | null} */
+let getTweetInfo = null
+/** @type {any} */
+let History_push = null
+
+function getNestedQuoteContainers($tweet) {
+  if (!$tweet) return []
+  let userNames = Array.from($tweet.querySelectorAll('[data-testid="User-Name"]'))
+  if (userNames.length <= 1) return []
+
+  let outerAuthor = userNames[0]
+  let quoteContainers = []
+
+  for (let i = 1; i < userNames.length; i++) {
+    let quoteAuthor = userNames[i]
+    let current = quoteAuthor.parentElement
+    let quoteCard = null
+    while (current && current !== $tweet) {
+      if (!current.contains(outerAuthor)) {
+        quoteCard = current
+        current = current.parentElement
+      } else {
+        break
+      }
+    }
+    if (quoteCard && !quoteContainers.includes(quoteCard)) {
+      quoteContainers.push(quoteCard)
+    }
+  }
+  return quoteContainers
+}
+
+function getTweetMetadata($tweet) {
+  if (!$tweet) return null
+  let $time = $tweet.querySelector('time')
+  let $timeLink = $time?.closest('a')
+  let href = $timeLink?.getAttribute('href') || ''
+  if (!href) {
+    let $statusLink =
+      $tweet.querySelector?.('a[href*="/status/"]') ||
+      ($tweet.matches?.('a[href*="/status/"]') ? $tweet : null)
+    href = $statusLink?.getAttribute('href') || ''
+  }
+  let match = href.match(/\/([a-zA-Z\d_]{1,20})\/status\/(\d+)/)
+
+  let username = match?.[1]
+  let tweetId = match?.[2]
+
+  if (!tweetId && location.pathname.match(URL_TWEET_BASE_RE)) {
+    let focusedMatch = location.pathname.match(URL_TWEET_BASE_RE)
+    username ||= focusedMatch?.[1]
+    tweetId ||= focusedMatch?.[2]
+  }
+
+  let $userNameContainer = $tweet.querySelector('[data-testid="User-Name"]')
+  let author = ''
+  let handle = ''
+  if ($userNameContainer) {
+    let $authorLink = $userNameContainer.querySelector('a')
+    if ($authorLink) {
+      author = $authorLink.textContent?.trim() || ''
+    }
+    let $allSpans = $userNameContainer.querySelectorAll('span')
+    for (let $span of $allSpans) {
+      let text = $span.textContent?.trim() || ''
+      if (text.startsWith('@')) {
+        handle = text
+        break
+      }
+    }
+  }
+
+  if (!handle && username) {
+    handle = `@${username}`
+  }
+  if (!author) {
+    author = username || 'twitter_user'
+  }
+
+  let $textEl = $tweet.querySelector('[data-testid="tweetText"]')
+  let title = ''
+  if ($textEl) {
+    title = Array.from($textEl.childNodes, (node) => {
+      if (node.nodeType === 1 && node.nodeName === 'IMG') {
+        return /** @type {HTMLImageElement} */ (node).alt || ''
+      }
+      return node.textContent || ''
+    })
+      .join('')
+      .trim()
+  }
+
+  let tweetTimestamp = null
+  let timeAttr = $time?.getAttribute('datetime')
+  if (timeAttr) {
+    let parsed = new Date(timeAttr)
+    if (!isNaN(parsed.getTime())) {
+      tweetTimestamp = parsed
+    }
+  }
+
+  return {
+    author: author || 'twitter_user',
+    username: handle || (username ? `@${username}` : '@user'),
+    handle: handle || (username ? `@${username}` : '@user'),
+    title: title || '',
+    tweetId: tweetId || '',
+    tweetTimestamp,
+  }
+}
+
+function createSvgIcon(pathData, className) {
+  let svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  if (className) svg.setAttribute('class', className)
+  let path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  if (pathData) path.setAttribute('d', pathData)
+  svg.appendChild(path)
+  return svg
+}
+
+function createLoadingSvg(className) {
+  let svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  if (className) svg.setAttribute('class', className)
+  let circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+  circle.setAttribute('cx', '12')
+  circle.setAttribute('cy', '12')
+  circle.setAttribute('r', '9')
+  circle.setAttribute('fill', 'none')
+  circle.setAttribute('stroke-width', '3')
+  svg.appendChild(circle)
+  return svg
+}
+//#endregion
+
+//#region Media download
+/** @type {Map<string, any[]>} */
+const tweetMediaCache = new Map()
+const MAX_MEDIA_CACHE_SIZE = 200
+
+function extractAndCacheMediaFromResponse(responseText) {
+  try {
+    let data = JSON.parse(responseText)
+    extractMediaEntities(data)
+  } catch {}
+}
+
+function extractMediaEntities(obj) {
+  if (!obj || typeof obj !== 'object') return
+  if (obj.extended_entities?.media && Array.isArray(obj.extended_entities.media)) {
+    let id = obj.id_str || obj.conversation_id_str
+    if (id && !tweetMediaCache.has(id)) {
+      cacheMedia(id, obj.extended_entities.media)
+    }
+  }
+  if (obj.tweet_results?.result) {
+    let tweet = obj.tweet_results.result.tweet || obj.tweet_results.result
+    let legacy = tweet?.legacy
+    if (legacy?.extended_entities?.media) {
+      let id = legacy.id_str || tweet?.rest_id
+      if (id && !tweetMediaCache.has(id)) {
+        cacheMedia(id, legacy.extended_entities.media)
+      }
+    }
+  }
+  if (typeof obj.string_value === 'string' && obj.string_value.includes('media_entities')) {
+    try {
+      let parsed = JSON.parse(obj.string_value)
+      if (parsed.media_entities) {
+        let mediaArr = Object.values(parsed.media_entities)
+        let id = mediaArr[0]?.id_str
+        if (id && !tweetMediaCache.has(id)) {
+          cacheMedia(id, mediaArr)
+        }
+      }
+    } catch {}
+  }
+  for (let key in obj) {
+    if (Object.prototype.hasOwnProperty.call(obj, key)) {
+      let val = obj[key]
+      if (val && typeof val === 'object' && key !== 'user' && key !== 'core') {
+        extractMediaEntities(val)
+      }
+    }
+  }
+}
+
+function cacheMedia(tweetId, mediaList) {
+  if (tweetMediaCache.size >= MAX_MEDIA_CACHE_SIZE) {
+    let oldestKey = tweetMediaCache.keys().next().value
+    if (oldestKey) tweetMediaCache.delete(oldestKey)
+  }
+  tweetMediaCache.set(tweetId, mediaList)
+}
+
+function resolveTweetMedia($tweet) {
+  let metadata = getTweetMetadata($tweet)
+  let tweetId = metadata?.tweetId
+  let mediaEntities = null
+
+  if (tweetId) {
+    mediaEntities = tweetMediaCache.get(tweetId)
+    if (!mediaEntities) {
+      let tweetInfo = getTweetInfo(tweetId)
+      mediaEntities = tweetInfo?.extended_entities?.media
+    }
+  }
+
+  /** @type {Array<{url: string, type: 'image' | 'video' | 'gif', ext: string}>} */
+  let resolved = []
+
+  if (mediaEntities && Array.isArray(mediaEntities) && mediaEntities.length > 0) {
+    for (let item of mediaEntities) {
+      if (item.type === 'video' || item.type === 'animated_gif') {
+        let variants = item.video_info?.variants
+        if (variants && Array.isArray(variants)) {
+          let mp4Variants = variants
+            .filter((v) => v.content_type === 'video/mp4')
+            .sort((a, b) =>
+              settings.downloadVideoQuality === 'lowest'
+                ? (a.bitrate || 0) - (b.bitrate || 0)
+                : (b.bitrate || 0) - (a.bitrate || 0),
+            )
+          if (mp4Variants.length > 0) {
+            resolved.push({
+              url: mp4Variants[0].url,
+              type: item.type === 'animated_gif' ? 'gif' : 'video',
+              ext: 'mp4',
+            })
+            continue
+          }
+        }
+      }
+      if (item.media_url_https) {
+        let photoUrl = item.media_url_https
+        if (photoUrl.includes('?')) {
+          photoUrl = photoUrl.replace(/name=[a-zA-Z0-9]+/, 'name=orig')
+          if (!photoUrl.includes('name=')) photoUrl += '&name=orig'
+        } else {
+          photoUrl = `${photoUrl}?format=jpg&name=orig`
+        }
+        let extMatch =
+          photoUrl.match(/format=([a-zA-Z0-9]+)/) || photoUrl.match(/\.([a-zA-Z0-9]+)(?:\?|$)/)
+        let ext = extMatch ? extMatch[1] : 'jpg'
+        resolved.push({
+          url: photoUrl,
+          type: 'image',
+          ext,
+        })
+      }
+    }
+  }
+
+  // DOM Fallback for photos if API cache did not capture them
+  if (resolved.length === 0) {
+    let $context = $tweet || document
+    let $photos = Array.from($context.querySelectorAll?.('img[src*="pbs.twimg.com/media/"]') || [])
+    if ($photos.length === 0) {
+      let $modal =
+        $tweet?.closest?.('[aria-modal="true"]') ||
+        document.querySelector('[aria-modal="true"], div[data-testid="swipe-to-dismiss"]')
+      if ($modal) {
+        $photos = Array.from($modal.querySelectorAll('img[src*="pbs.twimg.com/media/"]'))
+      }
+    }
+    let seenUrls = new Set()
+    for (let $img of $photos) {
+      let src = /** @type {HTMLImageElement} */ ($img).src
+      if (!src || seenUrls.has(src)) continue
+      if (src.includes('/profile_images/')) continue
+      seenUrls.add(src)
+      let origUrl = src
+      if (origUrl.includes('?')) {
+        origUrl = origUrl.replace(/name=[a-zA-Z0-9]+/, 'name=orig')
+        if (!origUrl.includes('name=')) origUrl += '&name=orig'
+      } else {
+        origUrl = `${origUrl}?format=jpg&name=orig`
+      }
+      let extMatch =
+        origUrl.match(/format=([a-zA-Z0-9]+)/) || origUrl.match(/\.([a-zA-Z0-9]+)(?:\?|$)/)
+      let ext = extMatch ? extMatch[1] : 'jpg'
+      resolved.push({
+        url: origUrl,
+        type: 'image',
+        ext,
+      })
+    }
+  }
+
+  // DOM Fallback for videos
+  if (resolved.length === 0) {
+    let $video =
+      $tweet?.querySelector?.('video') ||
+      document.querySelector(
+        '[aria-modal="true"] video, div[data-testid="swipe-to-dismiss"] video',
+      )
+    if ($video && $video.src && $video.src.startsWith('http')) {
+      resolved.push({
+        url: $video.src,
+        type: 'video',
+        ext: 'mp4',
+      })
+    }
+  }
+
+  return resolved
+}
+
+function normalizeFilenameTemplate(format) {
+  if (typeof format !== 'string' || !format.trim()) {
+    return '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}'
+  }
+  let trimmed = format.trim()
+  if (trimmed === 'username_id') return '{username}_{tweet_id}'
+  if (trimmed === 'id') return '{tweet_id}'
+  if (trimmed === 'username_type_id') return '{username}_{type}_{tweet_id}'
+  return trimmed
+}
+
+function expandTokens(template, metadata = {}) {
+  let sourceDate = metadata.downloadTimestamp ?? metadata.timestamp
+  let d = sourceDate instanceof Date ? sourceDate : sourceDate ? new Date(sourceDate) : new Date()
+  if (isNaN(d.getTime())) d = new Date()
+
+  const tokenMap = {
+    '{yyyy}': String(d.getFullYear()),
+    '{yy}': String(d.getFullYear()).slice(-2),
+    '{mm}': String(d.getMonth() + 1).padStart(2, '0'),
+    '{m}': String(d.getMonth() + 1),
+    '{dd}': String(d.getDate()).padStart(2, '0'),
+    '{d}': String(d.getDate()),
+    '{hh}': String(d.getHours()).padStart(2, '0'),
+    '{h}': String(d.getHours()),
+    '{MM}': String(d.getMinutes()).padStart(2, '0'),
+    '{ss}': String(d.getSeconds()).padStart(2, '0'),
+    '{ms}': String(d.getMilliseconds()).padStart(3, '0'),
+    '{author}': metadata.author != null ? String(metadata.author) : '',
+    '{username}': metadata.username != null ? String(metadata.username) : '',
+    '{title}': metadata.title != null ? String(metadata.title) : '',
+    '{tweet_id}': metadata.tweetId != null ? String(metadata.tweetId) : '',
+    '{type}': metadata.type != null ? String(metadata.type) : 'media',
+  }
+
+  return template.replace(
+    /\{(yyyy|yy|mm|m|dd|d|hh|h|MM|ss|ms|author|username|title|tweet_id|type)\}/g,
+    (match) => {
+      return tokenMap[match] !== undefined ? tokenMap[match] : match
+    },
+  )
+}
+
+function sanitizeFilenameBase(str) {
+  if (typeof str !== 'string') return ''
+  let sanitized = str
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, '')
+    .replace(/[/\\:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/_+/g, '_')
+    .replace(/^[\s._]+|[\s._]+$/g, '')
+    .trim()
+
+  const MAX_FILENAME_BASE_LENGTH = 180
+  if (sanitized.length > MAX_FILENAME_BASE_LENGTH) {
+    sanitized = sanitized
+      .slice(0, MAX_FILENAME_BASE_LENGTH)
+      .replace(/^[\s._]+|[\s._]+$/g, '')
+      .trim()
+  }
+
+  return sanitized
+}
+
+function generateMediaFilename(
+  metadataOrUser,
+  tweetIdOrIndex,
+  indexOrTotal,
+  totalOrExt,
+  extOrType,
+  mediaTypeOrFormat,
+  formatOrTemplate,
+) {
+  let metadata = {}
+  let index = 0
+  let total = 1
+  let ext = 'mp4'
+  let rawTemplate = '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}'
+
+  if (typeof metadataOrUser === 'object' && metadataOrUser !== null) {
+    metadata = { ...metadataOrUser }
+    index = Number(tweetIdOrIndex) || 0
+    total = Number(indexOrTotal) || 1
+    ext = totalOrExt || 'mp4'
+    rawTemplate = extOrType || '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}'
+  } else {
+    let username = metadataOrUser || 'user'
+    let tweetId = tweetIdOrIndex || ''
+    index = Number(indexOrTotal) || 0
+    total = Number(totalOrExt) || 1
+    ext = extOrType || 'mp4'
+    let mediaType = mediaTypeOrFormat || 'media'
+    rawTemplate = formatOrTemplate || '{yyyy}-{mm}-{dd}-{hh}-{MM}-{ss}-{ms}-{username}-{tweet_id}'
+
+    metadata = {
+      author: username,
+      username,
+      tweetId,
+      type: mediaType,
+      title: '',
+      downloadTimestamp: new Date(),
+    }
+  }
+
+  if (!metadata.downloadTimestamp && !metadata.timestamp) {
+    metadata.downloadTimestamp = new Date()
+  }
+
+  let template = normalizeFilenameTemplate(rawTemplate)
+  let expanded = expandTokens(template, metadata)
+  let sanitized = sanitizeFilenameBase(expanded)
+
+  if (!sanitized) {
+    let fallbackUser =
+      sanitizeFilenameBase(metadata.username || metadata.author || 'twitter_user') ||
+      'twitter_user'
+    let fallbackId = metadata.tweetId || `${Date.now()}`
+    sanitized = `${fallbackUser}_${fallbackId}`
+  }
+
+  let indexStr = total > 1 ? `_${String(index + 1).padStart(2, '0')}` : ''
+  let cleanExt = String(ext || 'mp4')
+    .replace(/^\.+/, '')
+    .toLowerCase()
+
+  let hasExt = new RegExp(`\\.${cleanExt}$`, 'i').test(sanitized)
+  let baseWithoutExt = hasExt ? sanitized.slice(0, -(cleanExt.length + 1)) : sanitized
+
+  return `${baseWithoutExt}${indexStr}.${cleanExt}`
+}
+
+function addDownloadButton($tweetOrContainer) {
+  if (!enabled || !settings?.downloadMedia) return
+  if (!$tweetOrContainer) return
+  if ($tweetOrContainer.querySelector?.('.cpft_download_action')) return
+
+  let isModal = Boolean(
+    $tweetOrContainer.closest?.('[aria-modal="true"]') ||
+      URL_MEDIA_RE.test(location.pathname) ||
+      location.pathname.includes('/photo/') ||
+      location.pathname.includes('/video/'),
+  )
+  let isIndividualPage = Boolean(
+    URL_TWEET_BASE_RE.test(location.pathname) || location.pathname.match(URL_TWEET_BASE_RE),
+  )
+
+  let hasMedia =
+    isModal ||
+    Boolean(
+      $tweetOrContainer.querySelector?.(
+        '[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], video, ' +
+          'img[src*="pbs.twimg.com/media/"], img[src*="twimg.com/media/"], [data-testid="tweetMedia"], ' +
+          'a[href*="/photo/"], a[href*="/video/"]',
+      ),
+    )
+  if (!hasMedia && !isIndividualPage) return
+
+  let $actionBar = $tweetOrContainer.matches?.('[role="group"]')
+    ? $tweetOrContainer
+    : $tweetOrContainer.querySelector?.(
+        '[role="group"]:has([data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="like"], [data-testid="unlike"], [data-testid="bookmark"], [aria-label*="Like" i], [aria-label*="Reply" i], [aria-label*="Share" i])',
+      ) ||
+      $tweetOrContainer.querySelector?.('div:has(> [role="group"][id^="id__"]) [role="group"]') ||
+      $tweetOrContainer.querySelector?.('[role="group"]')
+  if (!$actionBar) return
+  if ($actionBar.querySelector('.cpft_download_action')) return
+
+  let $btnContainer = document.createElement('div')
+  $btnContainer.className = 'cpft_download_action'
+
+  let $btn = document.createElement('button')
+  $btn.type = 'button'
+  $btn.setAttribute('role', 'button')
+  $btn.setAttribute('aria-label', 'Download')
+  $btn.setAttribute('title', 'Download media')
+  $btn.className = 'cpft_download_button'
+
+  let $iconWrapper = document.createElement('div')
+  $iconWrapper.className = 'cpft_download_icon_wrapper'
+
+  $iconWrapper.appendChild(createSvgIcon(Svgs.DOWNLOAD_PATH, 'cpft_download_icon'))
+  $iconWrapper.appendChild(createLoadingSvg('cpft_loading_icon'))
+  $iconWrapper.appendChild(createSvgIcon(Svgs.SUCCESS_PATH, 'cpft_success_icon'))
+
+  $btn.appendChild($iconWrapper)
+
+  $btn.addEventListener('click', async (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+
+    if (!enabled || !settings?.downloadMedia) return
+    if ($btn.disabled) return
+    $btn.disabled = true
+    $btn.classList.add('cpft_loading')
+
+    try {
+      let mediaItems = resolveTweetMedia($tweetOrContainer)
+      if (!mediaItems || mediaItems.length === 0) {
+        log('No downloadable media could be resolved for tweet')
+        $btn.classList.remove('cpft_loading')
+        $btn.classList.add('cpft_error')
+        $btn.setAttribute('title', 'Media not available')
+        setTimeout(() => {
+          $btn.classList.remove('cpft_error')
+          $btn.setAttribute('title', 'Download media')
+          $btn.disabled = false
+        }, 2000)
+        return
+      }
+
+      let metadata = getTweetMetadata($tweetOrContainer)
+      let downloadTimestamp = new Date()
+      for (let i = 0; i < mediaItems.length; i++) {
+        let item = mediaItems[i]
+        let itemMetadata = {
+          ...metadata,
+          type: item.type,
+          downloadTimestamp,
+        }
+        let filename = generateMediaFilename(
+          itemMetadata,
+          i,
+          mediaItems.length,
+          item.ext,
+          settings.downloadFilenameFormat,
+        )
+        document.dispatchEvent(
+          new CustomEvent('cpftDownloadMedia', {
+            detail: {
+              url: item.url,
+              filename,
+              subfolder: settings.downloadSubfolder || '',
+              tweetId: metadata?.tweetId,
+              username: metadata?.username,
+            },
+          }),
+        )
+      }
+
+      $btn.classList.remove('cpft_loading')
+      $btn.classList.add('cpft_success')
+      setTimeout(() => {
+        $btn.classList.remove('cpft_success')
+        $btn.disabled = false
+      }, 2500)
+    } catch (err) {
+      error('Download error:', err)
+      $btn.classList.remove('cpft_loading')
+      $btn.classList.add('cpft_error')
+      setTimeout(() => {
+        $btn.classList.remove('cpft_error')
+        $btn.disabled = false
+      }, 2000)
+    }
+  })
+
+  $btnContainer.appendChild($btn)
+
+  if (settings.downloadIconPosition === 'right') {
+    $btnContainer.classList.add('cpft_download_right')
+    $actionBar.appendChild($btnContainer)
+  } else {
+    $btnContainer.classList.add('cpft_download_left')
+    $actionBar.insertBefore($btnContainer, $actionBar.firstChild)
+  }
+}
+
+function tweakMediaModal($modal) {
+  if (!enabled || !settings?.downloadMedia) return
+  if (!$modal) return
+
+  let processMediaModal = () => {
+    // 1. Process sidebar tweets inside modal
+    let $tweets = $modal.querySelectorAll('[data-testid="tweet"]')
+    for (let $tweet of $tweets) {
+      addDownloadButton($tweet)
+      processTweetTranslation($tweet)
+    }
+
+    // 2. Process photo/video viewer overlay action bar
+    let $actionBars = $modal.querySelectorAll('[role="group"]')
+    for (let $bar of $actionBars) {
+      if ($bar.querySelector('.cpft_download_action')) continue
+      let hasActions = $bar.querySelector(
+        '[data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], ' +
+          '[data-testid="like"], [data-testid="unlike"], [data-testid="bookmark"], ' +
+          'button[aria-label*="Like" i], button[aria-label*="Reply" i], button[aria-label*="Share" i]',
+      )
+      if (hasActions) {
+        addDownloadButton($bar)
+      }
+    }
+  }
+
+  processMediaModal()
+  observeElement($modal, processMediaModal, {
+    name: 'media modal download observer',
+    observers: modalObservers,
+  })
+}
+//#endregion
+
+//#region Tweet Translation
+const MAX_TRANSLATION_CACHE = 200
+const MAX_CONCURRENT_AUTO = 3
+const NON_ENGLISH_SCRIPT_REGEX =
+  /[\u0600-\u06FF\u0750-\u077F\u0900-\u097F\u0980-\u09FF\u0A00-\u0A7F\u0A80-\u0AFF\u0B00-\u0B7F\u0B80-\u0BFF\u0C00-\u0C7F\u0C80-\u0CFF\u0D00-\u0D7F\u0E00-\u0E7F\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0400-\u04FF]/
+
+const translationCache = new Map()
+const inflightTranslations = new Map()
+const tweetDisplayState = new Map()
+const autoQueue = []
+let activeAutoRequests = 0
+let rateLimitCooldownUntil = 0
+let translationIntersectionObserver = null
+
+function getCsrfToken() {
+  const match = document.cookie.match(/(?:^|;\s*)ct0=([^;]+)/)
+  return match ? match[1] : null
+}
+
+function getCachedTranslation(tweetId, lang = 'en') {
+  const key = `${tweetId}:${lang}`
+  if (!translationCache.has(key)) return null
+  const value = translationCache.get(key)
+  translationCache.delete(key)
+  translationCache.set(key, value)
+  return value
+}
+
+function setCachedTranslation(tweetId, lang = 'en', text) {
+  const key = `${tweetId}:${lang}`
+  if (translationCache.has(key)) {
+    translationCache.delete(key)
+  } else if (translationCache.size >= MAX_TRANSLATION_CACHE) {
+    const oldestKey = translationCache.keys().next().value
+    if (oldestKey) translationCache.delete(oldestKey)
+  }
+  translationCache.set(key, text)
+}
+
+function isConfidentlyNonEnglish($tweetText) {
+  if (!$tweetText) return false
+  const lang = ($tweetText.getAttribute('lang') || '').toLowerCase().trim()
+  if (lang && !lang.startsWith('en') && lang !== 'und' && lang !== 'zxx') {
+    return true
+  }
+  const text = $tweetText.textContent || ''
+  return NON_ENGLISH_SCRIPT_REGEX.test(text)
+}
+
+async function fetchTweetTranslation(tweetId, dstLang = 'en', onChunk = null) {
+  const cacheKey = `${tweetId}:${dstLang}`
+  if (translationCache.has(cacheKey)) {
+    return translationCache.get(cacheKey)
+  }
+  if (inflightTranslations.has(cacheKey)) {
+    return inflightTranslations.get(cacheKey)
+  }
+
+  const promise = (async () => {
+    try {
+      if (Date.now() < rateLimitCooldownUntil) {
+        throw new Error('RATE_LIMITED')
+      }
+      const csrfToken = getCsrfToken()
+      if (!csrfToken) {
+        throw new Error('NO_CSRF_TOKEN')
+      }
+
+      const res = await fetch('/i/api/2/grok/translation.json', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'content-type': 'application/json',
+          authorization:
+            'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA',
+          'x-csrf-token': csrfToken,
+          'x-twitter-auth-type': 'OAuth2Session',
+          'x-twitter-active-user': 'yes',
+          'x-twitter-client-language': dstLang,
+        },
+        body: JSON.stringify({
+          content_type: 'POST',
+          id: tweetId,
+          dst_lang: dstLang,
+        }),
+      })
+
+      if (res.status === 429) {
+        rateLimitCooldownUntil = Date.now() + 60000
+        throw new Error('RATE_LIMITED')
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP_${res.status}`)
+      }
+
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let fullText = ''
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop()
+        for (let line of lines) {
+          line = line.trim()
+          if (!line) continue
+          try {
+            const data = JSON.parse(line)
+            if (data?.result?.text) {
+              fullText += data.result.text
+              if (onChunk) onChunk(fullText)
+            }
+          } catch (_) {}
+        }
+      }
+      buffer += decoder.decode()
+      if (buffer && buffer.trim()) {
+        const lines = buffer.split('\n')
+        for (let line of lines) {
+          line = line.trim()
+          if (!line) continue
+          try {
+            const data = JSON.parse(line)
+            if (data?.result?.text) {
+              fullText += data.result.text
+              if (onChunk) onChunk(fullText)
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (!fullText) {
+        throw new Error('EMPTY_TRANSLATION')
+      }
+
+      setCachedTranslation(tweetId, dstLang, fullText)
+      return fullText
+    } finally {
+      inflightTranslations.delete(cacheKey)
+    }
+  })()
+
+  inflightTranslations.set(cacheKey, promise)
+  return promise
+}
+
+function queueAutoTranslation(task) {
+  autoQueue.push(task)
+  processAutoQueue()
+}
+
+async function processAutoQueue() {
+  if (activeAutoRequests >= MAX_CONCURRENT_AUTO || autoQueue.length === 0) return
+  if (settings.tweetTranslation !== 'auto') {
+    autoQueue.length = 0
+    return
+  }
+  if (Date.now() < rateLimitCooldownUntil) {
+    setTimeout(processAutoQueue, Math.max(1000, rateLimitCooldownUntil - Date.now()))
+    return
+  }
+
+  const nextTask = autoQueue.shift()
+  if (!nextTask) return
+
+  activeAutoRequests++
+  try {
+    await nextTask()
+  } catch (_) {
+    // Handled in caller
+  } finally {
+    activeAutoRequests--
+    processAutoQueue()
+  }
+}
+
+const TWEET_TEXT_SELECTOR =
+  '[data-testid="tweetText"], div.text-primary.whitespace-pre-wrap, div.whitespace-pre-wrap.wrap-anywhere'
+
+function getTranslationObserver() {
+  if (!translationIntersectionObserver) {
+    translationIntersectionObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const $btn = entry.target
+            translationIntersectionObserver?.unobserve($btn)
+            const tweetId = $btn.getAttribute('data-cpft-tweet-id')
+            if (tweetId && $btn.isConnected) {
+              queueAutoTranslation(async () => {
+                if (
+                  settings.tweetTranslation === 'auto' &&
+                  $btn.isConnected &&
+                  $btn.getAttribute('data-cpft-tweet-id') === tweetId
+                ) {
+                  const $tweet = $btn.closest('[data-testid="tweet"]') || $btn.closest('article')
+                  if ($tweet) {
+                    const quoteContainers = getNestedQuoteContainers($tweet)
+                    const $tweetTexts = Array.from(
+                      $tweet.querySelectorAll(TWEET_TEXT_SELECTOR),
+                    ).filter(($el) => !quoteContainers.some(($qc) => $qc.contains($el)))
+                    if ($tweetTexts.length > 0) {
+                      await executeHeaderTranslation($tweet, $btn, $tweetTexts[0], tweetId)
+                    }
+                  }
+                }
+              })
+            }
+          }
+        }
+      },
+      {
+        rootMargin: '250px 0px',
+        threshold: 0.01,
+      },
+    )
+  }
+  return translationIntersectionObserver
+}
+
+function teardownAutoTranslation() {
+  if (translationIntersectionObserver) {
+    translationIntersectionObserver.disconnect()
+    translationIntersectionObserver = null
+  }
+  autoQueue.length = 0
+}
+
+function renderStreamingChunkInPlace($primaryText, tweetId, chunkText) {
+  if ($primaryText) {
+    $primaryText.style.display = 'none'
+  }
+  const $parent = $primaryText?.parentNode
+  if (!$parent) return
+
+  let $translatedText = $parent.querySelector(
+    `:scope > .cpft-translated-text[data-cpft-translation-for="${tweetId}"]`,
+  )
+  if (!$translatedText) {
+    $translatedText = document.createElement('div')
+    $translatedText.className = `cpft-translated-text ${$primaryText.className || ''}`
+    $translatedText.setAttribute('dir', 'auto')
+    $translatedText.setAttribute('data-cpft-translation-for', tweetId)
+    const compColor = window.getComputedStyle($primaryText).color
+    if (compColor) $translatedText.style.color = compColor
+    $parent.insertBefore($translatedText, $primaryText.nextSibling)
+  }
+  $translatedText.textContent = chunkText
+  $translatedText.style.display = ''
+}
+
+function setTweetTranslationDisplay($tweet, $btn, $primaryText, tweetId, text, displayState) {
+  const $parent = $primaryText?.parentNode
+  if (!$parent) return
+
+  let $translatedText = $parent.querySelector(
+    `:scope > .cpft-translated-text[data-cpft-translation-for="${tweetId}"]`,
+  )
+  if (!$translatedText && text) {
+    $translatedText = document.createElement('div')
+    $translatedText.className = `cpft-translated-text ${$primaryText.className || ''}`
+    $translatedText.setAttribute('dir', 'auto')
+    $translatedText.setAttribute('data-cpft-translation-for', tweetId)
+    const compColor = window.getComputedStyle($primaryText).color
+    if (compColor) $translatedText.style.color = compColor
+    $parent.insertBefore($translatedText, $primaryText.nextSibling)
+  }
+
+  if ($translatedText && text) {
+    $translatedText.textContent = text
+  }
+
+  $btn.classList.remove('cpft-translate-loading')
+  $btn.replaceChildren(createSvgIcon(Svgs.TRANSLATE_PATH, 'cpft-translate-icon'))
+
+  if (displayState === 'translated') {
+    if ($primaryText) $primaryText.style.display = 'none'
+    if ($translatedText) $translatedText.style.display = ''
+    $btn.className = 'cpft-translate-header-btn cpft-translate-state-translated'
+    $btn.setAttribute('title', getString('SHOW_ORIGINAL'))
+    $btn.setAttribute('aria-label', getString('SHOW_ORIGINAL'))
+    tweetDisplayState.set(tweetId, 'translated')
+  } else {
+    if ($primaryText) $primaryText.style.display = ''
+    if ($translatedText) $translatedText.style.display = 'none'
+    $btn.className = 'cpft-translate-header-btn cpft-translate-state-original'
+    $btn.setAttribute('title', text ? getString('SHOW_TRANSLATION') : getString('TRANSLATE_POST'))
+    $btn.setAttribute('aria-label', text ? getString('SHOW_TRANSLATION') : getString('TRANSLATE_POST'))
+    tweetDisplayState.set(tweetId, 'original')
+  }
+}
+
+async function executeHeaderTranslation($tweet, $btn, $primaryText, tweetId) {
+  if (!$btn || !tweetId) return
+
+  $btn.classList.remove('cpft-translate-state-original', 'cpft-translate-state-translated')
+  $btn.classList.add('cpft-translate-loading')
+  $btn.setAttribute('title', getString('TRANSLATING'))
+  $btn.setAttribute('aria-label', getString('TRANSLATING'))
+  $btn.replaceChildren(createLoadingSvg('cpft-translate-spinner'))
+
+  try {
+    const result = await fetchTweetTranslation(tweetId, 'en', (chunkText) => {
+      if ($btn.isConnected) {
+        renderStreamingChunkInPlace($primaryText, tweetId, chunkText)
+      }
+    })
+    if ($btn.isConnected) {
+      setTweetTranslationDisplay($tweet, $btn, $primaryText, tweetId, result, 'translated')
+    }
+  } catch (err) {
+    if ($btn.isConnected) {
+      const isRateLimit = /** @type {any} */ (err)?.message === 'RATE_LIMITED'
+      $btn.classList.remove('cpft-translate-loading')
+      $btn.className = 'cpft-translate-header-btn cpft-translate-state-original'
+      $btn.replaceChildren(createSvgIcon(Svgs.TRANSLATE_PATH, 'cpft-translate-icon'))
+      $btn.setAttribute('title', isRateLimit ? 'Rate limit reached' : getString('TRANSLATION_FAILED'))
+      if ($primaryText) $primaryText.style.display = ''
+      const $parent = $primaryText?.parentNode
+      const $translatedText = $parent?.querySelector(
+        `:scope > .cpft-translated-text[data-cpft-translation-for="${tweetId}"]`,
+      )
+      if ($translatedText) $translatedText.style.display = 'none'
+    }
+  }
+}
+
+function processTweetTranslation($tweet) {
+  if (!enabled || settings.tweetTranslation === 'off') return
+  if (!$tweet) return
+
+  const quoteContainers = getNestedQuoteContainers($tweet)
+  const $tweetTexts = Array.from($tweet.querySelectorAll(TWEET_TEXT_SELECTOR)).filter(
+    ($el) => !quoteContainers.some(($qc) => $qc.contains($el)),
+  )
+  if ($tweetTexts.length === 0) return
+
+  const $primaryText = $tweetTexts[0]
+  const metadata = getTweetMetadata($tweet)
+  const tweetId = metadata?.tweetId
+  if (!tweetId) return
+
+  let $moreBtn = $tweet.querySelector('[data-testid="caret"]')
+  if (!$moreBtn) {
+    const candidates = Array.from(
+      $tweet.querySelectorAll('button[aria-haspopup="menu"], button[aria-label*="More" i]'),
+    )
+    $moreBtn =
+      candidates.find(
+        ($b) =>
+          !$b.closest('[role="group"]') &&
+          !$b.closest(
+            '[data-testid="reply"], [data-testid="retweet"], [data-testid="like"], [data-testid="bookmark"]',
+          ),
+      ) || null
+  }
+
+  if (!$moreBtn || !$moreBtn.parentNode) {
+    if (!/** @type {any} */ ($tweet)._cpftTranslationWaiting) {
+      /** @type {any} */ ($tweet)._cpftTranslationWaiting = true
+      const observer = new MutationObserver(() => {
+        const found =
+          $tweet.querySelector('[data-testid="caret"]') ||
+          Array.from(
+            $tweet.querySelectorAll('button[aria-haspopup="menu"], button[aria-label*="More" i]'),
+          ).find(($b) => !$b.closest('[role="group"]'))
+        if (found) {
+          observer.disconnect()
+          delete /** @type {any} */ ($tweet)._cpftTranslationWaiting
+          processTweetTranslation($tweet)
+        }
+      })
+      observer.observe($tweet, { childList: true, subtree: true })
+      setTimeout(() => {
+        observer.disconnect()
+        delete /** @type {any} */ ($tweet)._cpftTranslationWaiting
+      }, 2000)
+    }
+    return
+  }
+
+  // Remove any duplicate or stray translation buttons across this tweet
+  for (const $stray of $tweet.querySelectorAll('.cpft-translate-header-btn')) {
+    if ($stray.parentNode !== $moreBtn.parentNode || $stray.nextElementSibling !== $moreBtn) {
+      $stray.remove()
+    }
+  }
+
+  const $existingBtn = $moreBtn.previousElementSibling?.matches('.cpft-translate-header-btn')
+    ? /** @type {HTMLButtonElement} */ ($moreBtn.previousElementSibling)
+    : null
+  if ($existingBtn) {
+    if (
+      $existingBtn.getAttribute('data-cpft-translation-for') === tweetId &&
+      $existingBtn.querySelector('svg')
+    ) {
+      const cached = getCachedTranslation(tweetId, 'en')
+      if (cached) {
+        const state = tweetDisplayState.get(tweetId) || 'translated'
+        setTweetTranslationDisplay($tweet, $existingBtn, $primaryText, tweetId, cached, state)
+      }
+      return
+    }
+    $existingBtn.remove()
+  }
+
+  const $btn = document.createElement('button')
+  $btn.type = 'button'
+  $btn.className = 'cpft-translate-header-btn cpft-translate-state-original'
+  $btn.setAttribute('role', 'button')
+  $btn.setAttribute('data-cpft-translation-for', tweetId)
+  $btn.setAttribute('data-cpft-tweet-id', tweetId)
+  $btn.setAttribute('aria-label', getString('TRANSLATE_POST'))
+  $btn.setAttribute('title', getString('TRANSLATE_POST'))
+  $btn.appendChild(createSvgIcon(Svgs.TRANSLATE_PATH, 'cpft-translate-icon'))
+
+  $btn.addEventListener('click', async (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+
+    const cached = getCachedTranslation(tweetId, 'en')
+    if (cached) {
+      const currentState = tweetDisplayState.get(tweetId) || 'translated'
+      const nextState = currentState === 'translated' ? 'original' : 'translated'
+      setTweetTranslationDisplay($tweet, $btn, $primaryText, tweetId, cached, nextState)
+      return
+    }
+
+    await executeHeaderTranslation($tweet, $btn, $primaryText, tweetId)
+  })
+
+  $moreBtn.parentNode.insertBefore($btn, $moreBtn)
+
+  const cached = getCachedTranslation(tweetId, 'en')
+  if (cached) {
+    const state = tweetDisplayState.get(tweetId) || 'translated'
+    setTweetTranslationDisplay($tweet, $btn, $primaryText, tweetId, cached, state)
+    return
+  }
+
+  if (settings.tweetTranslation === 'auto' && isConfidentlyNonEnglish($primaryText)) {
+    $btn.classList.add('cpft-translate-loading')
+    $btn.setAttribute('title', getString('TRANSLATING'))
+    $btn.setAttribute('aria-label', getString('TRANSLATING'))
+    $btn.replaceChildren(createLoadingSvg('cpft-translate-spinner'))
+    getTranslationObserver().observe($btn)
+    return
+  }
+
+  setTweetTranslationDisplay($tweet, $btn, $primaryText, tweetId, null, 'original')
+}
+//#endregion
+
+//#region Single Video Sizing
+const SINGLE_VIDEO_STYLE_PROPS = [
+  '--cpft-video-ar',
+  'max-width',
+  'width',
+  'margin-left',
+  'margin-right',
+  'align-self',
+]
+
+function parseCssAspectRatio(arStr) {
+  if (!arStr) return 0
+  let parts = arStr.split('/').map((s) => parseFloat(s.trim()))
+  if (parts.length === 2 && parts[0] > 0 && parts[1] > 0) {
+    return parts[0] / parts[1]
+  }
+  if (parts.length === 1 && parts[0] > 0) {
+    return parts[0]
+  }
+  return 0
+}
+
+function cleanupSingleVideoElement(el) {
+  if (!el) return
+
+  if (/** @type {any} */ (el)._cpftSingleVideoOrigStyles) {
+    for (let prop of SINGLE_VIDEO_STYLE_PROPS) {
+      let orig = /** @type {any} */ (el)._cpftSingleVideoOrigStyles[prop]
+      if (orig && orig.value) {
+        el.style.setProperty(prop, orig.value, orig.priority)
+      } else {
+        el.style.removeProperty(prop)
+      }
+    }
+    delete /** @type {any} */ (el)._cpftSingleVideoOrigStyles
+  } else if (el.classList?.contains('cpft-single-video-card') || el.dataset?.cpftSingleVideoOwner) {
+    for (let prop of SINGLE_VIDEO_STYLE_PROPS) {
+      el.style.removeProperty(prop)
+    }
+  }
+
+  el.classList?.remove('cpft-single-video-card')
+  delete el.dataset?.cpftSingleVideoOwner
+}
+
+function teardownSingleVideoSizing(root) {
+  if (!root) return
+
+  let targets = root.querySelectorAll?.('.cpft-single-video-card, [data-cpft-single-video-owner]') || []
+  for (let el of targets) {
+    cleanupSingleVideoElement(/** @type {HTMLElement} */ (el))
+  }
+  if (root.classList?.contains('cpft-single-video-card') || root.dataset?.cpftSingleVideoOwner) {
+    cleanupSingleVideoElement(root)
+  }
+
+  let videoPlayers = root.querySelectorAll?.('[data-cpft-single-video-processed]') || []
+  for (let vp of videoPlayers) {
+    delete (/** @type {HTMLElement} */ (vp)).dataset.cpftSingleVideoProcessed
+  }
+  if (root.dataset?.cpftSingleVideoProcessed) {
+    delete root.dataset.cpftSingleVideoProcessed
+  }
+
+  if (/** @type {any} */ (root)._cpftVideoObserver) {
+    /** @type {any} */ (root)._cpftVideoObserver.disconnect()
+    delete /** @type {any} */ (root)._cpftVideoObserver
+  }
+  delete root.dataset?.cpftVideoObserved
+
+  if (settings.videoLayoutDiagnostics) {
+    let metadata = getTweetMetadata(root)
+    let tweetId = metadata?.tweetId
+    if (tweetId && diagnosticTrackedVideos.has(tweetId)) {
+      recordVideoDiagnosticEvent(tweetId, 'sizing_teardown')
+    }
+  }
+}
+
+function processSingleVideoSection(sectionRoot, excludeContainers = []) {
+  if (!sectionRoot || !sectionRoot.isConnected) return
+
+  let videoCandidates = Array.from(
+    sectionRoot.querySelectorAll('[data-testid="videoPlayer"], [data-testid="videoComponent"], video'),
+  ).filter(
+    (v) => !excludeContainers.some((c) => c.contains(v)) && !v.closest('.cpft-carousel-container, .cpft-fullview-container'),
+  )
+
+  if (videoCandidates.length === 0) {
+    teardownSingleVideoSizing(sectionRoot)
+    return
+  }
+
+  let videos = []
+  for (let v of videoCandidates) {
+    let normalized =
+      v.closest('[data-testid="videoPlayer"]') || v.closest('[data-testid="videoComponent"]') || v
+    if (videos.some((existing) => existing.contains(normalized) || normalized.contains(existing))) continue
+    videos.push(normalized)
+  }
+
+  if (videos.length !== 1) {
+    teardownSingleVideoSizing(sectionRoot)
+    return
+  }
+
+  let photoLinks = Array.from(sectionRoot.querySelectorAll('a[href*="/photo/"]')).filter(
+    (a) => !excludeContainers.some((c) => c.contains(a)),
+  )
+  if (photoLinks.length > 1) {
+    teardownSingleVideoSizing(sectionRoot)
+    return
+  }
+
+  let $videoPlayer = /** @type {HTMLElement} */ (videos[0])
+  let $video = /** @type {HTMLVideoElement | null} */ ($videoPlayer.querySelector('video') || sectionRoot.querySelector('video'))
+
+  let arValue = 0
+  if ($video && $video.videoWidth > 0 && $video.videoHeight > 0) {
+    arValue = $video.videoWidth / $video.videoHeight
+  }
+  if (!arValue && $videoPlayer.dataset.cpftVideoAr) {
+    arValue = parseFloat($videoPlayer.dataset.cpftVideoAr)
+  }
+  if (!arValue) {
+    let elWithAr = $videoPlayer.closest('[style*="aspect-ratio"]') || $videoPlayer.querySelector('[style*="aspect-ratio"]')
+    if (elWithAr) {
+      let arMatch = elWithAr.getAttribute('style')?.match(/aspect-ratio:\s*([0-9./]+)/)
+      if (arMatch) arValue = parseCssAspectRatio(arMatch[1])
+    }
+  }
+
+  if (arValue <= 0 || arValue >= 0.95) {
+    teardownSingleVideoSizing(sectionRoot)
+    return
+  }
+
+  let $tweetPhoto = $videoPlayer.closest('[data-testid="tweetPhoto"]')
+  let $card = /** @type {HTMLElement | null} */ (
+    $videoPlayer.closest('.r-1867qdf') ||
+    $videoPlayer.closest('[style*="aspect-ratio"]') ||
+    $tweetPhoto?.parentElement?.parentElement ||
+    $tweetPhoto?.parentElement ||
+    $videoPlayer.parentElement
+  )
+
+  if (!$card) return
+
+  if ($videoPlayer.dataset.cpftSingleVideoProcessed === String(arValue) && $card.classList?.contains('cpft-single-video-card')) {
+    return
+  }
+  $videoPlayer.dataset.cpftSingleVideoProcessed = String(arValue)
+
+  let targets = [$card]
+  let maxWidthFormula = `min(calc(min(70vh, 650px) * ${arValue}), 100%)`
+
+  for (let el of targets) {
+    if (!/** @type {any} */ (el)._cpftSingleVideoOrigStyles) {
+      /** @type {any} */ (el)._cpftSingleVideoOrigStyles = {}
+      for (let prop of SINGLE_VIDEO_STYLE_PROPS) {
+        /** @type {any} */ (el)._cpftSingleVideoOrigStyles[prop] = {
+          value: el.style.getPropertyValue(prop),
+          priority: el.style.getPropertyPriority(prop),
+        }
+      }
+    }
+    el.dataset.cpftSingleVideoOwner = 'true'
+    el.classList.add('cpft-single-video-card')
+    el.style.setProperty('--cpft-video-ar', String(arValue))
+    el.style.setProperty('max-width', maxWidthFormula, 'important')
+    el.style.setProperty('margin-left', '0', 'important')
+    el.style.setProperty('margin-right', '0', 'important')
+    el.style.setProperty('align-self', 'flex-start', 'important')
+  }
+
+  if (settings.videoLayoutDiagnostics) {
+    let metadata = getTweetMetadata(sectionRoot)
+    let tweetId = metadata?.tweetId
+    if (tweetId) {
+      let diag = diagnosticTrackedVideos.get(tweetId)
+      if (diag) {
+        diag.arDetermined = arValue
+        recordVideoDiagnosticEvent(tweetId, 'sizing_applied')
+      }
+    }
+  }
+}
+
+function observeSingleVideoInTweet($tweet) {
+  if (!$tweet || !$tweet.isConnected || $tweet.dataset.cpftVideoObserved) return
+  $tweet.dataset.cpftVideoObserved = 'true'
+
+  let observer = new MutationObserver((mutations) => {
+    let shouldProcess = false
+    for (let m of mutations) {
+      if (m.addedNodes.length > 0) {
+        for (let n of m.addedNodes) {
+          if (
+            n.nodeType === 1 &&
+            (/** @type {HTMLElement} */ (n).matches?.('[data-testid="videoPlayer"], [data-testid="videoComponent"], video') ||
+              /** @type {HTMLElement} */ (n).querySelector?.('[data-testid="videoPlayer"], [data-testid="videoComponent"], video'))
+          ) {
+            shouldProcess = true
+            break
+          }
+        }
+      }
+      if (shouldProcess) break
+    }
+    if (shouldProcess) {
+      processSingleVideoMedia($tweet)
+    }
+  })
+
+  observer.observe($tweet, { childList: true, subtree: true })
+  let tweetAny = /** @type {any} */ ($tweet)
+  tweetAny._cpftVideoObserver = observer
+}
+
+function processSingleVideoMedia($tweet) {
+  if (!$tweet || !$tweet.isConnected) return
+
+  let quoteContainers = getNestedQuoteContainers($tweet)
+
+  for (let quoteContainer of quoteContainers) {
+    processSingleVideoSection(quoteContainer, [])
+  }
+
+  processSingleVideoSection($tweet, quoteContainers)
+  observeSingleVideoInTweet($tweet)
+
+  if (settings.videoLayoutDiagnostics) {
+    trackVideoDiagnosticsForTweet($tweet)
+  }
+}
+//#endregion
+
+//#region Media View and Carousel
+const CAROUSEL_PREV_PATH = 'M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z'
+const CAROUSEL_NEXT_PATH = 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z'
+const CAROUSEL_PLAY_PATH = 'M8 5v14l11-7z'
+
+/**
+ * Helper to check whether full-width vertical media view is active.
+ * @returns {boolean}
+ */
+function isFullViewEnabled() {
+  if (!enabled) return false
+  return settings.mediaView === 'full'
+}
+
+/**
+ * Helper to check whether timeline is currently configured in full width mode.
+ * @returns {boolean}
+ */
+function isFullWidthTimeline() {
+  if (typeof settings === 'undefined') return false
+  return Boolean(settings.fullWidthContent)
+}
+
+/**
+ * Checks whether an element is a safe container for media hiding/replacement.
+ * It must NEVER contain tweet text, author info, action buttons, or timestamps.
+ * @param {HTMLElement|null} $container
+ * @param {HTMLElement} $context
+ * @returns {boolean}
+ */
+function isSafeMediaContainer($container, $context) {
+  if (!$container || !($container instanceof HTMLElement)) return false
+  if ($container === $context || $container === document.body) return false
+  if ($container.matches?.('[data-testid="tweet"], article')) return false
+
+  // Must not contain tweet text, user name/header, or avatar
+  if (
+    $container.querySelector?.(
+      '[data-testid="tweetText"], [data-testid="User-Name"], [data-testid="Tweet-User-Avatar"]',
+    )
+  ) {
+    return false
+  }
+
+  // Must not contain tweet action metrics/bar
+  if ($container.querySelector?.('[role="group"], button[data-testid="like"]')) {
+    return false
+  }
+
+  return true
+}
+
+/**
+ * Finds lowest common ancestor of an array of DOM elements.
+ * @param {HTMLElement[]} elements
+ * @returns {HTMLElement|null}
+ */
+function getLowestCommonAncestor(elements) {
+  if (!elements || elements.length === 0) return null
+  if (elements.length === 1) return elements[0].parentElement
+
+  let current = elements[0].parentElement
+  while (current) {
+    if (elements.every((el) => current && current.contains(el))) {
+      return current
+    }
+    current = current.parentElement
+  }
+  return null
+}
+
+/**
+ * Climbs upward from lowest common ancestor to the outermost safe wrapper,
+ * without climbing into surrounding tweet header, text, or action controls.
+ * @param {HTMLElement[]} mediaItems
+ * @param {HTMLElement} $context
+ * @returns {HTMLElement|null}
+ */
+function findMediaContainerForGroup(mediaItems, $context) {
+  let lca = getLowestCommonAncestor(
+    mediaItems.map((m) => /** @type {any} */ (m)._cpftPlaceholder || m),
+  )
+  if (!lca || !isSafeMediaContainer(lca, $context)) {
+    return null
+  }
+
+  let current = lca
+  if (current.classList?.contains('cpft-original-media-hidden')) {
+    return current
+  }
+  while (
+    current.parentElement &&
+    current.parentElement !== $context &&
+    current.parentElement !== document.body &&
+    !current.classList?.contains('cpft-original-media-hidden') &&
+    isSafeMediaContainer(current.parentElement, $context)
+  ) {
+    if (current.parentElement.classList?.contains('cpft-original-media-hidden')) {
+      current = current.parentElement
+      break
+    }
+    current = current.parentElement
+  }
+  return current
+}
+
+/**
+ * Attaches a lightweight mouse drag-to-scroll behavior directly to native X ScrollSnap lists.
+ * @param {HTMLElement} $list
+ */
+function attachNativeCarouselDrag($list) {
+  if (!$list || /** @type {any} */ ($list)._cpftDragAttached) return
+  /** @type {any} */ ($list)._cpftDragAttached = true
+
+  let isDown = false
+  let startX = 0
+  let scrollStart = 0
+  let isDragging = false
+  /** @type {number|null} */
+  let activePointerId = null
+  const DRAG_THRESHOLD = 5
+
+  $list.classList.add('cpft-native-drag-enabled')
+
+  // Prevent browser native HTML5 drag-and-drop on images / links
+  $list.addEventListener('dragstart', (e) => {
+    if (enabled && settings.mediaView === 'default' && settings.enableMediaDrag) {
+      e.preventDefault()
+    }
+  })
+
+  // Real controls that should immediately handle clicks without initiating drag
+  const isExcludedControl = (/** @type {Element|null} */ target) => {
+    if (!target) return false
+    return Boolean(
+      target.closest(
+        [
+          'button[aria-label="Next"]',
+          'button[aria-label="Previous"]',
+          '[data-testid*="ScrollSnap-prev"]',
+          '[data-testid*="ScrollSnap-next"]',
+          '[role="slider"]',
+          '[role="progressbar"]',
+          'input[type="range"]',
+          '[data-testid="mute-button"]',
+          'button[aria-label*="Mute"]',
+          'button[aria-label*="Unmute"]',
+          'button[aria-label*="Volume"]',
+          'button[aria-label*="audio"]',
+          'button[aria-label*="Sound"]',
+          'button[aria-label="Pause"]',
+          'button[aria-label*="Fullscreen"]',
+          'button[aria-label*="full screen"]',
+          'button[aria-label*="Playback speed"]',
+          'button[aria-label*="quality"]',
+        ].join(','),
+      ),
+    )
+  }
+
+  const onDown = (/** @type {PointerEvent|MouseEvent} */ e) => {
+    // Only primary (left) button and when drag is enabled in Default mode
+    if (
+      e.button !== 0 ||
+      !enabled ||
+      settings.mediaView !== 'default' ||
+      !settings.enableMediaDrag
+    )
+      return
+    // Ignore touch / pen pointers to keep native touch swipe intact
+    if ('pointerType' in e && e.pointerType && e.pointerType !== 'mouse') return
+    // Never hijack navigation buttons or specific video control widgets
+    if (isExcludedControl(/** @type {Element} */ (e.target))) return
+
+    isDown = true
+    isDragging = false
+    activePointerId = 'pointerId' in e ? e.pointerId : null
+    startX = e.clientX ?? e.pageX
+    scrollStart = $list.scrollLeft
+  }
+
+  const onMove = (/** @type {PointerEvent|MouseEvent} */ e) => {
+    if (!isDown) return
+    let currentX = e.clientX ?? e.pageX
+    let dx = currentX - startX
+
+    if (!isDragging) {
+      if (Math.abs(dx) > DRAG_THRESHOLD) {
+        isDragging = true
+        $list.classList.add('cpft-native-dragging')
+        if (activePointerId !== null && typeof $list.setPointerCapture === 'function') {
+          try {
+            $list.setPointerCapture(activePointerId)
+          } catch (_) {}
+        }
+      }
+    }
+
+    if (isDragging) {
+      $list.scrollLeft = scrollStart - dx
+    }
+  }
+
+  const onUp = (/** @type {PointerEvent|MouseEvent} */ _e) => {
+    if (!isDown) return
+    isDown = false
+
+    if (activePointerId !== null && typeof $list.releasePointerCapture === 'function') {
+      try {
+        $list.releasePointerCapture(activePointerId)
+      } catch (_) {}
+    }
+    activePointerId = null
+
+    if (isDragging) {
+      isDragging = false
+      $list.classList.remove('cpft-native-dragging')
+      let suppressClick = (/** @type {MouseEvent} */ clickEvent) => {
+        clickEvent.preventDefault()
+        clickEvent.stopPropagation()
+        clickEvent.stopImmediatePropagation()
+        window.removeEventListener('click', suppressClick, true)
+      }
+      window.addEventListener('click', suppressClick, true)
+      setTimeout(() => window.removeEventListener('click', suppressClick, true), 50)
+    }
+  }
+
+  if (window.PointerEvent) {
+    $list.addEventListener('pointerdown', onDown)
+    $list.addEventListener('pointermove', onMove)
+    $list.addEventListener('pointerup', onUp)
+    $list.addEventListener('pointercancel', onUp)
+    window.addEventListener('pointermove', (e) => {
+      if (isDown && !isDragging) onMove(e)
+    })
+    window.addEventListener('pointerup', (e) => {
+      if (isDown) onUp(e)
+    })
+  } else {
+    $list.addEventListener('mousedown', onDown)
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+}
+
+/**
+ * Triggers native Twitter viewer or video player when an item is tapped or clicked.
+ * @param {HTMLElement} $media
+ * @param {HTMLElement|null} originalLink
+ * @param {MouseEvent|KeyboardEvent} e
+ */
+function openNativeMedia($media, originalLink, e) {
+  if (!$media) return
+
+  let link =
+    originalLink ||
+    ($media.matches('a') ? $media : $media.closest('a') || $media.querySelector('a'))
+  let button = $media.querySelector('[role="button"], button, video') || $media
+  let target = link || button
+
+  // 1. Direct React synthetic event invocation if available
+  for (let el of [target, link, button].filter(Boolean)) {
+    let rKey = Object.keys(el).find((k) => k.startsWith('__reactProps$'))
+    if (rKey && typeof (/** @type {any} */ (el)[rKey]?.onClick) === 'function') {
+      try {
+        /** @type {any} */ (el)[rKey].onClick({
+          preventDefault() {},
+          stopPropagation() {},
+          nativeEvent: e,
+          target: el,
+          currentTarget: el,
+        })
+        return
+      } catch {}
+    }
+  }
+
+  // 2. React Router navigation fallback if link has a photo or video pathname
+  let href = link?.getAttribute('href') || (/** @type {any} */ (link)?.href)
+  if (href && History_push) {
+    try {
+      let u = new URL(href, location.origin)
+      if (u.pathname.includes('/photo/') || u.pathname.includes('/video/')) {
+        History_push({
+          pathname: u.pathname,
+          search: u.search,
+          hash: u.hash,
+        })
+        return
+      }
+    } catch {}
+  }
+
+  // 3. Dispatch native click sequence
+  try {
+    target.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }),
+    )
+    target.dispatchEvent(
+      new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }),
+    )
+    const targetEl = /** @type {HTMLElement} */ (target)
+    targetEl.click()
+  } catch {}
+}
+
+/**
+ * Restores any reparented video elements from a container back to their original DOM positions.
+ * @param {HTMLElement} container
+ */
+function restoreReparentedVideos(container) {
+  if (!container) return
+  let reparented = container.querySelectorAll('.cpft-reparented-video, [data-testid="videoPlayer"]')
+  for (let el of reparented) {
+    let ph = /** @type {any} */ (el)._cpftPlaceholder
+    if (ph && ph.parentNode) {
+      ph.parentNode.insertBefore(el, ph)
+      ph.remove()
+    } else if (
+      /** @type {any} */ (el)._cpftOriginalParent &&
+      /** @type {any} */ (el)._cpftOriginalParent.isConnected
+    ) {
+      let parent = /** @type {any} */ (el)._cpftOriginalParent
+      let nextSib = /** @type {any} */ (el)._cpftOriginalNextSibling
+      if (nextSib && nextSib.parentNode === parent) {
+        parent.insertBefore(el, nextSib)
+      } else {
+        parent.appendChild(el)
+      }
+    }
+    el.classList.remove('cpft-reparented-video')
+    delete /** @type {any} */ (el)._cpftPlaceholder
+    delete /** @type {any} */ (el)._cpftOriginalParent
+    delete /** @type {any} */ (el)._cpftOriginalNextSibling
+  }
+}
+
+/**
+ * Reparents a native video player element into a new host container, leaving a placeholder marker in its original position.
+ * @param {HTMLElement} $videoPlayer
+ * @param {HTMLElement} $newHost
+ */
+function reparentVideoPlayer($videoPlayer, $newHost) {
+  if (!$videoPlayer || !$newHost) return
+  const vpAny = /** @type {any} */ ($videoPlayer)
+  if (!vpAny._cpftPlaceholder && $videoPlayer.parentElement) {
+    let $ph = document.createElement('div')
+    $ph.className = 'cpft-video-placeholder'
+    $ph.style.display = 'none'
+    $videoPlayer.parentElement.insertBefore($ph, $videoPlayer)
+    vpAny._cpftPlaceholder = $ph
+    vpAny._cpftOriginalParent = $ph.parentElement
+    vpAny._cpftOriginalNextSibling = $ph.nextSibling
+    const phAny = /** @type {any} */ ($ph)
+    phAny._cpftVideoPlayer = $videoPlayer
+  }
+  $videoPlayer.classList.add('cpft-reparented-video')
+  $newHost.appendChild($videoPlayer)
+}
+
+/**
+ * Normalizes Twitter media URLs to high-resolution (name=large).
+ * @param {string} url
+ * @returns {string}
+ */
+function toHighResMediaUrl(url) {
+  if (!url || typeof url !== 'string') return ''
+  if (!url.includes('twimg.com/media/')) return url
+
+  try {
+    let u = new URL(url, location.origin)
+    let extMatch = u.pathname.match(/\.([a-zA-Z0-9]+)$/)
+    if (extMatch) {
+      let ext = extMatch[1]
+      u.pathname = u.pathname.slice(0, -extMatch[0].length)
+      if (!u.searchParams.has('format')) {
+        u.searchParams.set('format', ext)
+      }
+    }
+    if (!u.searchParams.has('format')) {
+      u.searchParams.set('format', 'jpg')
+    }
+    let currentName = u.searchParams.get('name')
+    if (currentName !== 'orig') {
+      u.searchParams.set('name', 'large')
+    }
+    return u.toString()
+  } catch {
+    return url
+  }
+}
+
+/**
+ * Safely extracts raw image URL from an element or its children without name manipulation.
+ * @param {HTMLElement|null} $media
+ * @returns {string}
+ */
+function extractRawImageUrl($media) {
+  if (!$media) return ''
+  let $img = $media.matches('img')
+    ? /** @type {HTMLImageElement} */ ($media)
+    : $media.querySelector('img')
+  if ($img) {
+    let currentSrc = $img.currentSrc
+    if (currentSrc && !currentSrc.startsWith('data:')) return currentSrc
+    let src = $img.src
+    if (src && !src.startsWith('data:')) return src
+    let srcAttr = $img.getAttribute('src')
+    if (srcAttr && !srcAttr.startsWith('data:')) return srcAttr
+    let srcset = $img.getAttribute('srcset')
+    if (srcset) {
+      let parts = srcset
+        .split(',')
+        .map((s) => s.trim().split(' ')[0])
+        .filter(Boolean)
+      if (parts.length > 0 && !parts[0].startsWith('data:')) {
+        return parts[0]
+      }
+    }
+  }
+  let bgEls = [$media, ...Array.from($media.querySelectorAll?.('[style*="background-image"]') || [])]
+  for (let bg of bgEls) {
+    let style = bg?.getAttribute?.('style') || ''
+    let m = style.match(/background-image:\s*url\(['"]?(https?:\/\/[^'"]+)['"]?\)/i)
+    if (m?.[1]) return m[1]
+  }
+  return ''
+}
+
+/**
+ * Safely extracts an image URL from an element or its children in high resolution.
+ * @param {HTMLElement|null} $media
+ * @returns {string}
+ */
+function extractImageUrl($media) {
+  if (!$media) return ''
+  let raw = extractRawImageUrl($media)
+  return raw ? toHighResMediaUrl(raw) : ''
+}
+
+/**
+ * Resolves the matching media entity for a given media item from the tweet's media entities array.
+ * @param {HTMLElement} mediaItem
+ * @param {number} idx
+ * @param {any[]} [mediaEntities]
+ * @returns {any|null}
+ */
+function findMediaEntity(mediaItem, idx, mediaEntities) {
+  if (!mediaEntities || !mediaEntities.length) return null
+  let link = mediaItem.matches('a') ? mediaItem : mediaItem.querySelector('a')
+  let href = link?.getAttribute('href') || ''
+  let match = href.match(/\/photo\/(\d+)/)
+  if (match) {
+    let photoIdx = parseInt(match[1], 10) - 1
+    if (photoIdx >= 0 && photoIdx < mediaEntities.length) {
+      return mediaEntities[photoIdx]
+    }
+  }
+  let img = mediaItem.matches('img')
+    ? /** @type {HTMLImageElement} */ (mediaItem)
+    : mediaItem.querySelector('img')
+  let src = img?.currentSrc || img?.src || ''
+  if (src) {
+    for (let ent of mediaEntities) {
+      if (
+        ent.media_url_https &&
+        src.includes(ent.media_url_https.split('/').pop().split('?')[0])
+      ) {
+        return ent
+      }
+    }
+  }
+  return mediaEntities[idx] || null
+}
+
+/**
+ * Determines whether an aspect ratio is verified from reliable metadata or loaded element dimensions.
+ * @param {HTMLElement} $media
+ * @param {any} [entity]
+ * @returns {boolean}
+ */
+function hasVerifiedMediaAspectRatio($media, entity) {
+  if (entity?.video_info?.aspect_ratio && Array.isArray(entity.video_info.aspect_ratio)) {
+    let [w, h] = entity.video_info.aspect_ratio
+    if (w && h) return true
+  }
+  let origW = entity?.original_info?.width || entity?.sizes?.large?.w
+  let origH = entity?.original_info?.height || entity?.sizes?.large?.h
+  if (origW && origH) return true
+
+  let video = $media.matches('video')
+    ? /** @type {HTMLVideoElement} */ ($media)
+    : $media.querySelector('video')
+  if (video && video.videoWidth && video.videoHeight) return true
+
+  let isVideoMedia = Boolean(
+    video ||
+      $media.matches('[data-testid="videoPlayer"], [data-testid="videoComponent"]') ||
+      $media.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"]') ||
+      /** @type {any} */ ($media)._cpftPlaceholder ||
+      /** @type {any} */ ($media)._cpftVideoPlayer,
+  )
+  if (isVideoMedia) {
+    let spacer = /** @type {HTMLElement|null} */ ($media.querySelector('[style*="padding-bottom"]'))
+    if (spacer && spacer.style.paddingBottom.match(/([\d.]+)%/)) return true
+  }
+
+  let img = $media.matches('img')
+    ? /** @type {HTMLImageElement} */ ($media)
+    : $media.querySelector('img')
+  if (img && img.naturalWidth && img.naturalHeight) return true
+
+  return false
+}
+
+/**
+ * Extracts aspect ratio (width / height) from a media element or its Twitter API entity.
+ * @param {HTMLElement} $media
+ * @param {any} [entity]
+ * @returns {number}
+ */
+function extractMediaAspectRatio($media, entity) {
+  if (entity?.video_info?.aspect_ratio && Array.isArray(entity.video_info.aspect_ratio)) {
+    let [w, h] = entity.video_info.aspect_ratio
+    if (w && h) return w / h
+  }
+  let origW = entity?.original_info?.width || entity?.sizes?.large?.w
+  let origH = entity?.original_info?.height || entity?.sizes?.large?.h
+  if (origW && origH) return origW / origH
+
+  let video = $media.matches('video')
+    ? /** @type {HTMLVideoElement} */ ($media)
+    : $media.querySelector('video')
+  if (video && video.videoWidth && video.videoHeight) {
+    return video.videoWidth / video.videoHeight
+  }
+
+  let isVideoMedia = Boolean(
+    video ||
+      $media.matches('[data-testid="videoPlayer"], [data-testid="videoComponent"]') ||
+      $media.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"]') ||
+      /** @type {any} */ ($media)._cpftPlaceholder ||
+      /** @type {any} */ ($media)._cpftVideoPlayer,
+  )
+  if (isVideoMedia) {
+    let spacer = /** @type {HTMLElement|null} */ ($media.querySelector('[style*="padding-bottom"]'))
+    if (spacer) {
+      let pbMatch = spacer.style.paddingBottom.match(/([\d.]+)%/)
+      if (pbMatch) {
+        let pb = parseFloat(pbMatch[1])
+        if (pb > 0) return 100 / pb
+      }
+    }
+  }
+
+  let img = $media.matches('img')
+    ? /** @type {HTMLImageElement} */ ($media)
+    : $media.querySelector('img')
+  if (img && img.naturalWidth && img.naturalHeight) {
+    return img.naturalWidth / img.naturalHeight
+  }
+
+  return 1.0
+}
+
+/**
+ * Collects distinct media items within a container, excluding nested quote containers.
+ * @param {HTMLElement} root
+ * @param {HTMLElement[]} excludeContainers
+ * @returns {HTMLElement[]}
+ */
+function collectMediaItems(root, excludeContainers = []) {
+  if (!root) return []
+
+  let isExtensionMedia = (/** @type {Element|null} */ el) =>
+    Boolean(el?.closest?.('.cpft-fullview-container'))
+
+  // 1. Collect video players
+  let videoCandidates = Array.from(root.querySelectorAll('[data-testid="videoPlayer"]'))
+  if (videoCandidates.length === 0) {
+    let videoTags = Array.from(root.querySelectorAll('video'))
+    videoCandidates = videoTags.map(
+      (v) => /** @type {HTMLElement} */ (v.closest('div[tabindex="0"]') || v.parentElement || v),
+    )
+  }
+  let videos = []
+  for (let v of videoCandidates) {
+    if (isExtensionMedia(v)) continue
+    if (excludeContainers.some((c) => c.contains(v))) continue
+    if (videos.some((existing) => existing.contains(v) || v.contains(existing))) continue
+    if (
+      videos.some((existing) => {
+        let c1 = existing.closest('[data-testid="videoPlayer"]') || existing
+        let c2 = v.closest('[data-testid="videoPlayer"]') || v
+        return c1 === c2
+      })
+    )
+      continue
+    videos.push(/** @type {HTMLElement} */ (v))
+  }
+
+  let placeholders = Array.from(root.querySelectorAll('.cpft-video-placeholder'))
+  for (let ph of placeholders) {
+    if (excludeContainers.some((c) => c.contains(ph))) continue
+    let vp = /** @type {any} */ (ph)._cpftVideoPlayer
+    if (vp && !videos.includes(vp)) {
+      videos.push(vp)
+    }
+  }
+
+  // 2. Collect photos
+  let photoCandidates = Array.from(
+    root.querySelectorAll('[data-testid="tweetPhoto"], a[href*="/photo/"]'),
+  )
+  let normalizedPhotos = []
+  for (let cand of photoCandidates) {
+    if (isExtensionMedia(cand)) continue
+    let p = cand.matches('[data-testid="tweetPhoto"]')
+      ? cand
+      : cand.closest('[data-testid="tweetPhoto"]') || cand
+    if (!normalizedPhotos.includes(p)) {
+      normalizedPhotos.push(/** @type {HTMLElement} */ (p))
+    }
+  }
+
+  let photos = normalizedPhotos.filter((p) => {
+    if (isExtensionMedia(p)) return false
+    if (excludeContainers.some((c) => c.contains(p))) return false
+    if (p.querySelector('video, [data-testid="videoPlayer"], .cpft-video-placeholder')) return false
+    if (p.closest('[data-testid="videoPlayer"], .cpft-video-placeholder')) return false
+    if (
+      videos.some(
+        (v) =>
+          v.contains(p) ||
+          p.contains(v) ||
+          (v._cpftPlaceholder &&
+            (v._cpftPlaceholder.contains(p) || p.contains(v._cpftPlaceholder))),
+      )
+    )
+      return false
+    return !normalizedPhotos.some((other) => other !== p && other.contains(p))
+  })
+
+  let seenPhotoIndices = new Set()
+  let uniquePhotos = []
+  for (let p of photos) {
+    let link = p.matches('a') ? p : p.querySelector('a')
+    let href = link?.getAttribute('href') || ''
+    let match = href.match(/\/photo\/(\d+)/)
+    if (match) {
+      let idx = match[1]
+      if (seenPhotoIndices.has(idx)) continue
+      seenPhotoIndices.add(idx)
+    }
+    uniquePhotos.push(p)
+  }
+
+  let allMedia = [...uniquePhotos, ...videos]
+  allMedia.sort((a, b) => {
+    let posA = /** @type {any} */ (a)._cpftPlaceholder || a
+    let posB = /** @type {any} */ (b)._cpftPlaceholder || b
+    if (posA === posB) return 0
+    return posA.compareDocumentPosition(posB) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+  })
+
+  return allMedia
+}
+
+/**
+ * Tears down any carousel and restores original media within a section.
+ * @param {HTMLElement} $section
+ */
+function teardownSectionCarousel($section) {
+  if (!$section) return
+  if (/** @type {any} */ ($section)._cpftVideoMountObserver) {
+    /** @type {any} */ ($section)._cpftVideoMountObserver.disconnect()
+    delete /** @type {any} */ ($section)._cpftVideoMountObserver
+  }
+  let existingStacks = $section.querySelectorAll('.cpft-fullview-container')
+  for (let s of existingStacks) {
+    restoreReparentedVideos(/** @type {HTMLElement} */ (s))
+    s.remove()
+  }
+  let hiddenContainers = $section.querySelectorAll('.cpft-original-media-hidden')
+  for (let h of hiddenContainers) {
+    h.classList.remove('cpft-original-media-hidden')
+    h.removeAttribute('aria-hidden')
+    delete /** @type {any} */ (h).dataset.cpftCarouselAttached
+  }
+}
+
+/**
+ * Tears down all carousels and restores original media in a tweet element.
+ * @param {HTMLElement} $tweet
+ */
+function teardownTweetCarousel($tweet) {
+  if (!$tweet) return
+  teardownSectionCarousel($tweet)
+}
+
+/**
+ * Creates and attaches a full-view multi-image grid where every image is completely visible without cropping.
+ * 2 images: [1][2]
+ * 3 images: [1][2] on row 1, [3] on row 2 (spanning both columns)
+ * 4 images: [1][2] on row 1, [3][4] on row 2 (2x2 grid)
+ * @param {HTMLElement} $container
+ * @param {HTMLElement[]} mediaItems
+ * @param {string} [tweetId]
+ */
+function createFullViewMediaGrid($container, mediaItems, tweetId) {
+  let $parent = $container.parentNode
+  if (!$parent || !$container.isConnected) return
+  if (mediaItems.length < 2) return
+
+  let mediaEntities = tweetId
+    ? tweetMediaCache.get(tweetId) ||
+      (getTweetInfo ? getTweetInfo(tweetId)?.extended_entities?.media : null) ||
+      null
+    : null
+
+  let currentUrls = mediaItems
+    .map((p, idx) => {
+      let entity = findMediaEntity(p, idx, mediaEntities)
+      if (entity?.media_url_https) return toHighResMediaUrl(entity.media_url_https)
+      let imgUrl = extractImageUrl(p)
+      let $video = p.querySelector('video')
+      return imgUrl || $video?.getAttribute('poster') || $video?.src || ''
+    })
+    .join('|')
+
+  let hasValidUrls = currentUrls.split('|').some((u) => Boolean(u.trim()))
+  let count = mediaItems.length
+
+  let $prev = /** @type {HTMLElement|null} */ ($container.previousElementSibling)
+  if ($prev && $prev.classList.contains('cpft-fullview-container')) {
+    let prevCount = Number($prev.dataset.cpftCount || 0)
+    if (prevCount === count) {
+      if ($prev.dataset.cpftUrls === currentUrls && hasValidUrls) {
+        return
+      }
+      let existingItems = $prev.querySelectorAll('.cpft-fullview-item')
+      for (let i = 0; i < count; i++) {
+        let itemEl = /** @type {HTMLElement|null} */ (existingItems[i])
+        if (!itemEl) continue
+        let imgEl = /** @type {HTMLImageElement|null} */ (
+          itemEl.querySelector('.cpft-fullview-img')
+        )
+        let origImg = mediaItems[i]?.matches('img')
+          ? /** @type {HTMLImageElement} */ (mediaItems[i])
+          : mediaItems[i]?.querySelector?.('img')
+        let entity = findMediaEntity(mediaItems[i], i, mediaEntities)
+        let origW =
+          entity?.original_info?.width || entity?.sizes?.large?.w || origImg?.naturalWidth || 0
+        let origH =
+          entity?.original_info?.height || entity?.sizes?.large?.h || origImg?.naturalHeight || 0
+        let ar = origW && origH ? origW / origH : 0
+        if (ar > 0 && imgEl && (!imgEl.style.aspectRatio || !imgEl.dataset.verifiedRatio)) {
+          imgEl.style.aspectRatio = `${origW} / ${origH}`
+          imgEl.dataset.verifiedRatio = 'true'
+        }
+        if (count === 3 && i === 2) {
+          itemEl.classList.remove('cpft-fullview-span-all')
+          itemEl.classList.add('cpft-fullview-centered')
+        }
+        if (imgEl && entity?.media_url_https) {
+          let hiResUrl = toHighResMediaUrl(entity.media_url_https)
+          if (hiResUrl && imgEl.src !== hiResUrl) {
+            let hi = new Image()
+            hi.decoding = 'async'
+            hi.onload = () => {
+              if (imgEl && imgEl.isConnected && hi.src) {
+                imgEl.src = hi.src
+                imgEl.style.visibility = ''
+              }
+            }
+            hi.src = hiResUrl
+          }
+        }
+      }
+      $prev.dataset.cpftUrls = currentUrls
+      return
+    }
+    restoreReparentedVideos($prev)
+    $prev.remove()
+  }
+
+  let $grid = document.createElement('div')
+  $grid.className = 'cpft-fullview-container'
+  $grid.setAttribute('role', 'region')
+  $grid.setAttribute('aria-label', 'Full view media')
+  $grid.dataset.cpftUrls = currentUrls
+  $grid.dataset.cpftCount = String(count)
+
+  for (let i = 0; i < count; i++) {
+    let $media = mediaItems[i]
+    let originalLink = /** @type {HTMLElement|null} */ (
+      $media.matches('a') ? $media : $media.querySelector('a') || $media.closest('a')
+    )
+    let origImg = $media.matches('img')
+      ? /** @type {HTMLImageElement} */ ($media)
+      : $media.querySelector('img')
+    let origVideo = $media.matches('video')
+      ? /** @type {HTMLVideoElement} */ ($media)
+      : $media.querySelector('video')
+    let entity = findMediaEntity($media, i, mediaEntities)
+    let isVideo = Boolean(
+      entity?.type === 'video' ||
+        entity?.type === 'animated_gif' ||
+        origVideo ||
+        $media.matches('[data-testid="videoPlayer"], [data-testid="videoComponent"]') ||
+        $media.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"]') ||
+        /** @type {any} */ ($media)._cpftPlaceholder,
+    )
+
+    let hasVerifiedAr = hasVerifiedMediaAspectRatio($media, entity)
+    let ar = extractMediaAspectRatio($media, entity)
+
+    let $item = document.createElement('div')
+    $item.className = 'cpft-fullview-item'
+    $item.setAttribute('role', 'group')
+    $item.setAttribute('aria-label', `Media ${i + 1} of ${count}`)
+
+    if (count === 3 && i === 2) {
+      $item.classList.add('cpft-fullview-centered')
+    }
+
+    if (isVideo) {
+      if (ar > 0) $item.style.aspectRatio = `${ar}`
+      let $vp = $media.matches('[data-testid="videoPlayer"]')
+        ? $media
+        : $media.querySelector('[data-testid="videoPlayer"]') ||
+          $media.closest('[data-testid="videoPlayer"]')
+      if (!$vp && ($media.matches('video') || $media.querySelector('video'))) {
+        let vTag = $media.matches('video') ? $media : $media.querySelector('video')
+        $vp =
+          vTag?.closest('[data-testid="videoPlayer"]') ||
+          vTag?.closest('div[tabindex="0"]') ||
+          vTag?.parentElement ||
+          vTag
+      }
+      if ($vp) {
+        reparentVideoPlayer(/** @type {HTMLElement} */ ($vp), $item)
+      } else {
+        let $link = document.createElement('a')
+        $link.className = 'cpft-fullview-link'
+        let href = originalLink?.getAttribute('href') || ''
+        if (href) {
+          $link.href = href
+        } else {
+          $link.setAttribute('role', 'button')
+          $link.setAttribute('tabindex', '0')
+        }
+        let poster =
+          toHighResMediaUrl(entity?.media_url_https) ||
+          origVideo?.getAttribute('poster') ||
+          extractImageUrl($media)
+        if (poster) {
+          let $posterImg = document.createElement('img')
+          $posterImg.className = 'cpft-fullview-img'
+          $posterImg.setAttribute('draggable', 'false')
+          $posterImg.src = poster
+          if (ar > 0) $posterImg.style.aspectRatio = `${ar}`
+          $link.appendChild($posterImg)
+        }
+        let $playBadge = document.createElement('div')
+        $playBadge.className = 'cpft-carousel-play-badge'
+        $playBadge.appendChild(createSvgIcon(CAROUSEL_PLAY_PATH))
+        $link.appendChild($playBadge)
+
+        $link.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          openNativeMedia($media, originalLink, e)
+        })
+        $item.appendChild($link)
+      }
+    } else {
+      let $link = document.createElement('a')
+      $link.className = 'cpft-fullview-link'
+      let href = originalLink?.getAttribute('href') || ''
+      if (href) {
+        $link.href = href
+      } else {
+        $link.setAttribute('role', 'button')
+        $link.setAttribute('tabindex', '0')
+      }
+
+      let $img = document.createElement('img')
+      $img.className = 'cpft-fullview-img'
+      $img.setAttribute('draggable', 'false')
+      $img.decoding = 'async'
+
+      let rawThumb = extractRawImageUrl($media) || origImg?.currentSrc || origImg?.src || ''
+      let highResUrl =
+        toHighResMediaUrl(entity?.media_url_https) || (rawThumb ? toHighResMediaUrl(rawThumb) : '')
+
+      if (rawThumb) {
+        $img.src = rawThumb
+      } else if (highResUrl) {
+        $img.src = highResUrl
+      } else {
+        $img.style.visibility = 'hidden'
+      }
+
+      if (highResUrl && highResUrl !== rawThumb) {
+        let hiRes = new Image()
+        hiRes.decoding = 'async'
+        hiRes.onload = () => {
+          if ($img.isConnected && hiRes.src) {
+            $img.src = hiRes.src
+            $img.style.visibility = ''
+          }
+        }
+        hiRes.src = highResUrl
+      }
+
+      $img.alt = origImg?.alt || entity?.ext_alt_text || ''
+      if (hasVerifiedAr && ar > 0) {
+        $img.style.aspectRatio = `${ar}`
+        $img.dataset.verifiedRatio = 'true'
+      }
+
+      let applyNaturalRatio = (/** @type {number} */ nw, /** @type {number} */ nh) => {
+        if (!nw || !nh) return
+        if (!$img.dataset.verifiedRatio) {
+          $img.style.aspectRatio = `${nw} / ${nh}`
+          $img.dataset.verifiedRatio = 'true'
+          if (count === 3 && i === 2) {
+            $item.classList.add('cpft-fullview-centered')
+          }
+        }
+      }
+
+      let updateImgSrc = () => {
+        let newRaw = extractRawImageUrl($media) || origImg?.currentSrc || origImg?.src || ''
+        let newHigh =
+          toHighResMediaUrl(entity?.media_url_https) || (newRaw ? toHighResMediaUrl(newRaw) : '')
+        if (newRaw && !$img.src) {
+          $img.src = newRaw
+          $img.style.visibility = ''
+        }
+        if (newHigh && newHigh !== $img.src) {
+          let hi = new Image()
+          hi.decoding = 'async'
+          hi.onload = () => {
+            if ($img.isConnected) {
+              $img.src = hi.src
+              $img.style.visibility = ''
+            }
+          }
+          hi.src = newHigh
+        }
+        if (origImg?.naturalWidth && origImg?.naturalHeight) {
+          applyNaturalRatio(origImg.naturalWidth, origImg.naturalHeight)
+        }
+      }
+
+      if (!$img.src || $img.style.visibility === 'hidden') {
+        let obs = new MutationObserver(() => {
+          updateImgSrc()
+          if ($img.src && $img.style.visibility !== 'hidden') obs.disconnect()
+        })
+        obs.observe($media, { attributes: true, childList: true, subtree: true })
+        if (origImg) {
+          origImg.addEventListener(
+            'load',
+            () => {
+              updateImgSrc()
+              obs.disconnect()
+            },
+            { once: true },
+          )
+        }
+      } else if (!hasVerifiedAr && origImg) {
+        if (origImg.naturalWidth && origImg.naturalHeight) {
+          applyNaturalRatio(origImg.naturalWidth, origImg.naturalHeight)
+        } else {
+          origImg.addEventListener(
+            'load',
+            () => {
+              if (origImg.naturalWidth && origImg.naturalHeight) {
+                applyNaturalRatio(origImg.naturalWidth, origImg.naturalHeight)
+              }
+            },
+            { once: true },
+          )
+        }
+      }
+
+      $img.addEventListener(
+        'load',
+        () => {
+          if ($img.naturalWidth && $img.naturalHeight) {
+            applyNaturalRatio($img.naturalWidth, $img.naturalHeight)
+          }
+        },
+        { once: true },
+      )
+
+      $link.appendChild($img)
+
+      $link.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        openNativeMedia($media, originalLink, e)
+      })
+
+      $item.appendChild($link)
+    }
+
+    $grid.appendChild($item)
+  }
+
+  $container.setAttribute('aria-hidden', 'true')
+  $container.classList.add('cpft-original-media-hidden')
+  $container.dataset.cpftCarouselAttached = 'true'
+  $parent.insertBefore($grid, $container)
+}
+
+/**
+ * Processes a single media section (outer tweet or quote tweet).
+ * @param {HTMLElement} sectionRoot
+ * @param {HTMLElement[]} excludeContainers
+ * @param {HTMLElement} $tweet
+ */
+function processMediaSection(sectionRoot, excludeContainers, $tweet) {
+  if (!sectionRoot || !sectionRoot.isConnected) return
+
+  let { tweetId } =
+    getTweetMetadata(sectionRoot) || getTweetMetadata($tweet) || {}
+  let mediaEntities = tweetId
+    ? tweetMediaCache.get(tweetId) ||
+      (getTweetInfo ? getTweetInfo(tweetId)?.extended_entities?.media : null) ||
+      null
+    : null
+
+  if (mediaEntities && mediaEntities.length < 2) {
+    teardownSectionCarousel(sectionRoot)
+    return
+  }
+
+  let mediaItems = collectMediaItems(sectionRoot, excludeContainers)
+
+  let expectedVideoCount = mediaEntities
+    ? mediaEntities.filter((e) => e.type === 'video' || e.type === 'animated_gif').length
+    : 0
+  let collectedVideoCount = mediaItems.filter(
+    (m) =>
+      m.matches('[data-testid="videoPlayer"], video') ||
+      m.querySelector('[data-testid="videoPlayer"], video') ||
+      /** @type {any} */ (m)._cpftPlaceholder,
+  ).length
+
+  if (expectedVideoCount > 0 && collectedVideoCount < expectedVideoCount) {
+    if (!/** @type {any} */ (sectionRoot)._cpftVideoMountObserver) {
+      let timeoutId = setTimeout(() => {
+        if (/** @type {any} */ (sectionRoot)._cpftVideoMountObserver) {
+          /** @type {any} */ (sectionRoot)._cpftVideoMountObserver.disconnect()
+          delete /** @type {any} */ (sectionRoot)._cpftVideoMountObserver
+          processMediaSection(sectionRoot, excludeContainers, $tweet)
+        }
+      }, 1200)
+
+      let observer = new MutationObserver(() => {
+        let vps = sectionRoot.querySelectorAll('[data-testid="videoPlayer"], video')
+        if (vps.length >= expectedVideoCount) {
+          clearTimeout(timeoutId)
+          observer.disconnect()
+          delete /** @type {any} */ (sectionRoot)._cpftVideoMountObserver
+          processMediaSection(sectionRoot, excludeContainers, $tweet)
+        }
+      })
+      observer.observe(sectionRoot, { childList: true, subtree: true })
+      const sRootAny = /** @type {any} */ (sectionRoot)
+      sRootAny._cpftVideoMountObserver = observer
+    }
+    return
+  }
+  if (/** @type {any} */ (sectionRoot)._cpftVideoMountObserver) {
+    /** @type {any} */ (sectionRoot)._cpftVideoMountObserver.disconnect()
+    delete /** @type {any} */ (sectionRoot)._cpftVideoMountObserver
+  }
+
+  if (mediaItems.length < 2) {
+    let existingGrid = sectionRoot.querySelector('.cpft-fullview-container')
+    let hiddenOriginal = sectionRoot.querySelector('.cpft-original-media-hidden')
+    if (existingGrid && hiddenOriginal) {
+      let isVerifiedMulti = mediaEntities
+        ? mediaEntities.length >= 2
+        : Number((/** @type {HTMLElement} */ (existingGrid)).dataset.cpftCount || 0) >= 2
+      if (isVerifiedMulti) {
+        return
+      }
+    }
+    teardownSectionCarousel(sectionRoot)
+    return
+  }
+
+  let $container = findMediaContainerForGroup(mediaItems, sectionRoot)
+  if (!$container || !$container.isConnected) return
+
+  if (isFullViewEnabled()) {
+    createFullViewMediaGrid($container, mediaItems, tweetId)
+  } else {
+    teardownSectionCarousel(sectionRoot)
+  }
+}
+
+/**
+ * Processes a tweet element to convert multi-image/media posts into a horizontal carousel or full-view grid.
+ * @param {HTMLElement} $tweet
+ */
+function processTweetMediaCarousel($tweet) {
+  if (!$tweet || !$tweet.isConnected) return
+
+  if (isFullViewEnabled()) {
+    let quoteContainers = getNestedQuoteContainers($tweet)
+    processMediaSection($tweet, quoteContainers, $tweet)
+    for (let quoteContainer of quoteContainers) {
+      processMediaSection(quoteContainer, [], $tweet)
+    }
+  } else {
+    teardownTweetCarousel($tweet)
+    if (enabled && settings.mediaView === 'default' && settings.enableMediaDrag) {
+      let scrollLists = $tweet.querySelectorAll('[data-testid="ScrollSnap-List"]')
+      for (let list of scrollLists) {
+        attachNativeCarouselDrag(/** @type {HTMLElement} */ (list))
+        list.classList.add('cpft-native-drag-enabled')
+      }
+    }
+  }
+
+  processSingleVideoMedia($tweet)
+}
+//#endregion
+
+//#region Video Layout Diagnostics
+const MAX_DIAGNOSTIC_TRACKED_VIDEOS = 20
+const MAX_DIAGNOSTIC_EVENTS_PER_VIDEO = 25
+let sharedVideoDiagResizeObserver = null
+let videoDiagWindowResizeListening = false
+let lastWindowResizeTimestamp = 0
+
+/** @type {Map<string, any>} */
+const diagnosticTrackedVideos = new Map()
+
+function onDiagWindowResize() {
+  lastWindowResizeTimestamp = Date.now()
+}
+
+function ensureDiagWindowResizeListener() {
+  if (!videoDiagWindowResizeListening) {
+    window.addEventListener('resize', onDiagWindowResize, { passive: true })
+    videoDiagWindowResizeListening = true
+  }
+}
+
+function getSharedVideoDiagResizeObserver() {
+  if (!sharedVideoDiagResizeObserver) {
+    sharedVideoDiagResizeObserver = new ResizeObserver((entries) => {
+      if (!settings.videoLayoutDiagnostics) return
+      for (let entry of entries) {
+        let el = /** @type {HTMLElement & {_cpftVideoDiagTweetId?: string}} */ (entry.target)
+        let tweetId = el._cpftVideoDiagTweetId
+        if (!tweetId) continue
+        let tracked = diagnosticTrackedVideos.get(tweetId)
+        if (!tracked || !tracked.$tweet?.isConnected) continue
+
+        let rect = entry.contentRect
+        let width = Math.round(rect.width)
+        let height = Math.round(rect.height)
+
+        if (
+          Math.abs(width - tracked.lastCardWidth) < 2 &&
+          Math.abs(height - tracked.lastCardHeight) < 2
+        ) {
+          continue
+        }
+
+        let isSuddenJump =
+          tracked.lastCardWidth > 0 &&
+          (Math.abs(width - tracked.lastCardWidth) > 150 ||
+            Math.abs(height - tracked.lastCardHeight) > 150) &&
+          Date.now() - lastWindowResizeTimestamp > 500
+
+        let prevWidth = tracked.lastCardWidth
+        let prevHeight = tracked.lastCardHeight
+        tracked.lastCardWidth = width
+        tracked.lastCardHeight = height
+
+        let anomaly = isSuddenJump
+          ? {
+              type: 'SUDDEN_SIZE_JUMP',
+              details: {
+                prevWidth,
+                prevHeight,
+                newWidth: width,
+                newHeight: height,
+                widthDelta: width - prevWidth,
+                heightDelta: height - prevHeight,
+              },
+            }
+          : null
+
+        recordVideoDiagnosticEvent(tweetId, 'resize', anomaly)
+      }
+    })
+  }
+  return sharedVideoDiagResizeObserver
+}
+
+function captureVideoLayoutSnapshot(tracked, eventType, anomalyInfo = null) {
+  let { tweetId, $tweet, $card, $video, arDetermined } = tracked
+  let videoEl = $video || $tweet?.querySelector('video')
+
+  let $primaryColumn = document.querySelector('div[data-testid="primaryColumn"]')
+  let timelineWidth = $primaryColumn ? Math.round($primaryColumn.getBoundingClientRect().width) : null
+  let tweetWidth = $tweet ? Math.round($tweet.getBoundingClientRect().width) : null
+
+  let cardRect = $card ? $card.getBoundingClientRect() : null
+  let cardGeometry = $card
+    ? {
+        clientWidth: $card.clientWidth,
+        clientHeight: $card.clientHeight,
+        offsetWidth: $card.offsetWidth,
+        offsetHeight: $card.offsetHeight,
+        rect: cardRect
+          ? {
+              width: Math.round(cardRect.width),
+              height: Math.round(cardRect.height),
+              top: Math.round(cardRect.top),
+              left: Math.round(cardRect.left),
+            }
+          : null,
+      }
+    : null
+
+  let videoRect = videoEl ? videoEl.getBoundingClientRect() : null
+  let videoGeometry = videoEl
+    ? {
+        clientWidth: videoEl.clientWidth,
+        clientHeight: videoEl.clientHeight,
+        offsetWidth: videoEl.offsetWidth,
+        offsetHeight: videoEl.offsetHeight,
+        rect: videoRect
+          ? {
+              width: Math.round(videoRect.width),
+              height: Math.round(videoRect.height),
+            }
+          : null,
+      }
+    : null
+
+  let videoState = {
+    readyState: videoEl?.readyState ?? null,
+    videoWidth: videoEl?.videoWidth ?? 0,
+    videoHeight: videoEl?.videoHeight ?? 0,
+    aspectRatio:
+      videoEl && videoEl.videoHeight
+        ? Number((videoEl.videoWidth / videoEl.videoHeight).toFixed(4))
+        : null,
+    arDetermined: arDetermined ?? null,
+    paused: videoEl?.paused ?? null,
+    duration: videoEl?.duration ? Number(videoEl.duration.toFixed(2)) : null,
+  }
+
+  let cardStyle = $card ? window.getComputedStyle($card) : null
+  let videoStyle = videoEl ? window.getComputedStyle(videoEl) : null
+  let computedStyles = {
+    cardMaxWidth: cardStyle?.maxWidth || null,
+    cardMaxHeight: cardStyle?.maxHeight || null,
+    cardAspectRatio: cardStyle?.aspectRatio || null,
+    cardWidth: cardStyle?.width || null,
+    cardHeight: cardStyle?.height || null,
+    cardOverflow: cardStyle?.overflow || null,
+    cardAlignSelf: cardStyle?.alignSelf || null,
+    cardTransform: cardStyle?.transform || null,
+    videoObjectFit: videoStyle?.objectFit || null,
+  }
+
+  let cpftClasses = {
+    hasSingleVideoCardClass: Boolean($card?.classList?.contains('cpft-single-video-card')),
+    cardClassList: $card
+      ? Array.from($card.classList)
+          .filter((c) => c.startsWith('cpft-'))
+          .join(' ')
+      : '',
+    customArVariable: $card?.style?.getPropertyValue('--cpft-video-ar') || null,
+  }
+
+  let viewport = {
+    width: window.innerWidth,
+    height: window.innerHeight,
+    scrollY: Math.round(window.scrollY),
+  }
+
+  let configSummary = {
+    videoLayoutDiagnostics: settings.videoLayoutDiagnostics,
+    tweetTranslation: settings.tweetTranslation,
+  }
+
+  return {
+    timestamp: new Date().toISOString(),
+    timeOffsetMs: Math.round(performance.now()),
+    eventType,
+    tweetId,
+    videoState,
+    cardGeometry,
+    videoGeometry,
+    timelineGeometry: {
+      timelineWidth,
+      tweetWidth,
+    },
+    computedStyles,
+    cpftClasses,
+    viewport,
+    configSummary,
+    anomalyInfo: anomalyInfo || null,
+  }
+}
+
+function checkVideoLayoutAnomalies(tracked, snapshot) {
+  let detectedAnomalies = []
+  let cardWidth = snapshot.cardGeometry?.rect?.width || 0
+  let effectiveTimelineWidth =
+    snapshot.timelineGeometry?.tweetWidth || snapshot.timelineGeometry?.timelineWidth || 600
+
+  if (cardWidth > effectiveTimelineWidth + 5) {
+    detectedAnomalies.push({
+      type: 'OVERFLOW_TIMELINE_WIDTH',
+      details: {
+        cardWidth,
+        effectiveTimelineWidth,
+        overflowPx: Math.round(cardWidth - effectiveTimelineWidth),
+      },
+    })
+  }
+
+  return detectedAnomalies
+}
+
+function reportVideoAnomaly(tracked, anomalyType, anomalyDetails) {
+  if (tracked.reportedAnomalies.has(anomalyType)) return
+  tracked.reportedAnomalies.add(anomalyType)
+
+  let incident = {
+    incidentId: `${tracked.tweetId}-${anomalyType}-${Date.now()}`,
+    timestamp: new Date().toISOString(),
+    anomalyType,
+    tweetId: tracked.tweetId,
+    configSummary: {
+      videoLayoutDiagnostics: settings.videoLayoutDiagnostics,
+      tweetTranslation: settings.tweetTranslation,
+    },
+    details: anomalyDetails,
+    recentEvents: [...tracked.events],
+  }
+
+  document.dispatchEvent(
+    new CustomEvent('cpftVideoDiagnosticIncident', {
+      detail: incident,
+    }),
+  )
+}
+
+function recordVideoDiagnosticEvent(tweetId, eventType, anomalyInfo = null) {
+  if (!settings.videoLayoutDiagnostics) return
+  let tracked = diagnosticTrackedVideos.get(tweetId)
+  if (!tracked) return
+
+  let snapshot = captureVideoLayoutSnapshot(tracked, eventType, anomalyInfo)
+
+  tracked.events.push(snapshot)
+  if (tracked.events.length > MAX_DIAGNOSTIC_EVENTS_PER_VIDEO) {
+    tracked.events.shift()
+  }
+
+  if (anomalyInfo) {
+    reportVideoAnomaly(tracked, anomalyInfo.type, anomalyInfo.details)
+  }
+
+  let anomalies = checkVideoLayoutAnomalies(tracked, snapshot)
+  for (let anomaly of anomalies) {
+    reportVideoAnomaly(tracked, anomaly.type, anomaly.details)
+  }
+}
+
+function trackVideoDiagnosticsForTweet($tweet) {
+  if (!settings.videoLayoutDiagnostics || !enabled) return
+  if (!$tweet || !$tweet.isConnected) return
+
+  let videoCandidates = Array.from(
+    $tweet.querySelectorAll('[data-testid="videoPlayer"], [data-testid="videoComponent"], video'),
+  ).filter((v) => !v.closest('.cpft-carousel-container, .cpft-fullview-container'))
+  if (videoCandidates.length === 0) return
+
+  let videos = []
+  for (let v of videoCandidates) {
+    let normalized =
+      v.closest('[data-testid="videoPlayer"]') || v.closest('[data-testid="videoComponent"]') || v
+    if (videos.some((existing) => existing.contains(normalized) || normalized.contains(existing))) continue
+    videos.push(normalized)
+  }
+  if (videos.length !== 1) return
+
+  let photoLinks = Array.from($tweet.querySelectorAll('a[href*="/photo/"]')).filter(
+    (a) => !a.closest('.cpft-carousel-container, .cpft-fullview-container'),
+  )
+  if (photoLinks.length > 1) return
+
+  let photoContainers = Array.from($tweet.querySelectorAll('[data-testid="tweetPhoto"]')).filter(
+    (p) => !p.closest('.cpft-carousel-container, .cpft-fullview-container'),
+  )
+  let separatePhotos = photoContainers.filter(
+    (p) =>
+      !p.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"], video') &&
+      !p.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]'),
+  )
+  if (separatePhotos.length > 0) return
+
+  let $videoPlayer = /** @type {HTMLElement} */ (videos[0])
+  let $tweetPhoto = $videoPlayer.closest('[data-testid="tweetPhoto"]')
+  let $card = /** @type {HTMLElement | null} */ (
+    $videoPlayer.closest('.r-1867qdf') ||
+    $videoPlayer.closest('[style*="aspect-ratio"]') ||
+    $tweetPhoto?.parentElement?.parentElement ||
+    $tweetPhoto?.parentElement ||
+    $videoPlayer.parentElement
+  )
+  if (!$card) return
+
+  let $video = /** @type {HTMLVideoElement | null} */ ($videoPlayer.querySelector('video') || $tweet.querySelector('video'))
+
+  let metadata = getTweetMetadata($tweet)
+  let tweetId = metadata?.tweetId
+  if (!tweetId) {
+    let permalinkMatch = location.pathname.match(/\/status\/(\d+)/)
+    if (permalinkMatch) {
+      tweetId = permalinkMatch[1]
+    } else {
+      let statusLink = $tweet.querySelector('a[href*="/status/"]')
+      let m = statusLink?.getAttribute('href')?.match(/\/status\/(\d+)/)
+      if (m) tweetId = m[1]
+    }
+  }
+  if (!tweetId) return
+
+  ensureDiagWindowResizeListener()
+
+  let tracked = diagnosticTrackedVideos.get(tweetId)
+  if (tracked) {
+    tracked.$tweet = $tweet
+    tracked.$card = $card
+    if ($video) tracked.$video = $video
+    return
+  }
+
+  if (diagnosticTrackedVideos.size >= MAX_DIAGNOSTIC_TRACKED_VIDEOS) {
+    let oldestKey = diagnosticTrackedVideos.keys().next().value
+    if (oldestKey) {
+      let oldTracked = diagnosticTrackedVideos.get(oldestKey)
+      if (oldTracked?.$card && sharedVideoDiagResizeObserver) {
+        sharedVideoDiagResizeObserver.unobserve(oldTracked.$card)
+      }
+      diagnosticTrackedVideos.delete(oldestKey)
+    }
+  }
+
+  $card.dataset.cpftVideoDiagTweetId = tweetId
+  /** @type {any} */ ($card)._cpftVideoDiagTweetId = tweetId
+
+  let initialRect = $card.getBoundingClientRect()
+  tracked = {
+    tweetId,
+    $tweet,
+    $card,
+    $video,
+    arDetermined: null,
+    events: [],
+    lastCardWidth: Math.round(initialRect.width),
+    lastCardHeight: Math.round(initialRect.height),
+    reportedAnomalies: new Set(),
+    metadataObserved: false,
+  }
+  diagnosticTrackedVideos.set(tweetId, tracked)
+
+  let ro = getSharedVideoDiagResizeObserver()
+  ro.observe($card)
+
+  recordVideoDiagnosticEvent(tweetId, 'initial')
+
+  if ($video && $video.readyState < 1 && !tracked.metadataObserved) {
+    tracked.metadataObserved = true
+    $video.addEventListener(
+      'loadedmetadata',
+      () => {
+        recordVideoDiagnosticEvent(tweetId, 'metadata')
+        setTimeout(() => {
+          if (!settings.videoLayoutDiagnostics || !diagnosticTrackedVideos.has(tweetId)) return
+          recordVideoDiagnosticEvent(tweetId, 'delayed_metadata_check')
+        }, 300)
+      },
+      { once: true },
+    )
+  }
+}
+
+function teardownVideoDiagnostics() {
+  if (sharedVideoDiagResizeObserver) {
+    sharedVideoDiagResizeObserver.disconnect()
+    sharedVideoDiagResizeObserver = null
+  }
+  if (videoDiagWindowResizeListening) {
+    window.removeEventListener('resize', onDiagWindowResize)
+    videoDiagWindowResizeListening = false
+  }
+  for (let tracked of diagnosticTrackedVideos.values()) {
+    if (tracked.$card) {
+      delete tracked.$card.dataset.cpftVideoDiagTweetId
+      delete (/** @type {any} */ (tracked.$card)._cpftVideoDiagTweetId)
+    }
+  }
+  diagnosticTrackedVideos.clear()
+}
+//#endregion
+
 
 //#region rweb
 const rweb = function() {
@@ -4611,14 +7505,14 @@ const URL_COMMUNITY_MEMBERS_RE = /^\/i\/communities\/\d+\/(?:members|moderators)
 const URL_DISCOVER_COMMUNITIES_RE = /^\/i\/communities\/suggested\/?/
 const URL_LIST_RE = /\/i\/lists\/\d+\/?$/
 const URL_LISTS_RE = /^\/[a-zA-Z\d_]{1,20}\/lists\/?$/
-const URL_MEDIA_RE = /\/(?:photo|video)\/\d\/?$/
+// URL_MEDIA_RE moved to shared helpers
 const URL_MEDIAVIEWER_RE = /^\/[a-zA-Z\d_]{1,20}\/status\/\d+\/mediaviewer$/i
 // Matches URLs which show one of the tabs on a user profile page
 const URL_PROFILE_RE = /^\/([a-zA-Z\d_]{1,20})(?:\/(affiliates|with_replies|superfollows|highlights|articles|media|likes))?\/?$/
 // Matches URLs which show a user's Followers you know / Followers / Following tab
 const URL_PROFILE_FOLLOWS_RE = /^\/[a-zA-Z\d_]{1,20}\/(?:verified_followers|follow(?:ing|ers|ers_you_follow)|creator-subscriptions\/subscriptions)\/?$/
 /** Matches the start of any individual Tweet URL, capturing the user and id */
-const URL_TWEET_BASE_RE = /^\/([a-zA-Z\d_]{1,20})\/status\/(\d+)/
+// URL_TWEET_BASE_RE moved to shared helpers
 /** Matches the entire URL when viewing an individual Tweet, including optional end slash */
 const URL_TWEET_RE = /^\/([a-zA-Z\d_]{1,20})\/status\/(\d+)\/?$/
 /** Matches Tweet interactions page URLs, capturing the path segment for the current tab */
@@ -4991,7 +7885,7 @@ function getThemePaletteFromState() {
 /**
  * Gets cached tweet info from React state.
  */
-function getTweetInfo(tweetId) {
+getTweetInfo = function(tweetId) {
   let tweetEntities = getStateEntities()?.tweets?.entities
   if (tweetEntities) {
     let tweetInfo = tweetEntities[tweetId]
@@ -6993,6 +9887,136 @@ const configureCss = (() => {
       `)
     }
 
+    if (settings.enableMediaDrag) {
+      cssRules.push(`
+      /* Native X carousel mouse drag */
+      [data-testid="ScrollSnap-List"].cpft-native-drag-enabled {
+        cursor: grab !important;
+        user-select: none !important;
+        -webkit-user-select: none !important;
+      }
+      [data-testid="ScrollSnap-List"].cpft-native-drag-enabled img,
+      [data-testid="ScrollSnap-List"].cpft-native-drag-enabled a {
+        -webkit-user-drag: none !important;
+        user-drag: none !important;
+      }
+      [data-testid="ScrollSnap-List"].cpft-native-dragging {
+        cursor: grabbing !important;
+        scroll-snap-type: none !important;
+        scroll-behavior: auto !important;
+        user-select: none !important;
+        -webkit-user-select: none !important;
+      }
+      [data-testid="ScrollSnap-List"].cpft-native-dragging * {
+        user-select: none !important;
+        -webkit-user-select: none !important;
+        pointer-events: none !important;
+      }
+      `)
+    }
+
+    if (isFullViewEnabled()) {
+      cssRules.push(`
+      /* Full View multi-image grid (multi-image posts in full view) */
+      .cpft-fullview-container {
+        position: relative !important;
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin-top: 12px !important;
+        box-sizing: border-box !important;
+        align-items: start !important;
+      }
+
+      .cpft-fullview-item {
+        position: relative !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        border-radius: 16px !important;
+        overflow: hidden !important;
+        border: 1px solid rgb(207, 217, 222) !important;
+        background-color: rgba(0, 0, 0, 0.02) !important;
+        box-sizing: border-box !important;
+        display: block !important;
+      }
+
+      .cpft-fullview-container[data-cpft-count="3"] > .cpft-fullview-item:nth-child(3),
+      .cpft-fullview-item.cpft-fullview-centered {
+        grid-column: 1 / -1 !important;
+        justify-self: center !important;
+        width: calc(50% - 4px) !important;
+        max-width: 100% !important;
+      }
+
+      body.LightsOut .cpft-fullview-item,
+      body.Dark .cpft-fullview-item {
+        border-color: rgb(47, 51, 54) !important;
+        background-color: rgba(255, 255, 255, 0.03) !important;
+      }
+
+      body.Dim .cpft-fullview-item {
+        border-color: rgb(56, 68, 77) !important;
+        background-color: rgba(255, 255, 255, 0.03) !important;
+      }
+
+      .cpft-fullview-link {
+        display: block !important;
+        width: 100% !important;
+        height: auto !important;
+        text-decoration: none !important;
+        outline: none !important;
+        cursor: pointer !important;
+        border: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 0 !important;
+      }
+
+      .cpft-fullview-img {
+        display: block !important;
+        width: 100% !important;
+        height: auto !important;
+        max-height: 85vh !important;
+        object-fit: contain !important;
+        border-radius: 16px !important;
+        user-select: none !important;
+        -webkit-user-drag: none !important;
+        pointer-events: none !important;
+      }
+
+      .cpft-fullview-link .cpft-carousel-play-badge {
+        position: absolute !important;
+        top: 50% !important;
+        left: 50% !important;
+        transform: translate(-50%, -50%) !important;
+        width: 48px !important;
+        height: 48px !important;
+        border-radius: 50% !important;
+        background: rgba(15, 20, 25, 0.75) !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        pointer-events: none !important;
+        z-index: 2 !important;
+        backdrop-filter: blur(4px) !important;
+        transition: transform 0.15s ease, background-color 0.15s ease !important;
+      }
+
+      .cpft-fullview-link:hover .cpft-carousel-play-badge {
+        background: rgba(29, 155, 240, 0.9) !important;
+        transform: translate(-50%, -50%) scale(1.08) !important;
+      }
+
+      .cpft-fullview-link .cpft-carousel-play-badge svg {
+        width: 24px !important;
+        height: 24px !important;
+        fill: #fff !important;
+      }
+      `)
+    }
+
     let css = cssRules.map(dedent).join('\n')
     if ($style == null) {
       $style = addStyle(css)
@@ -7041,6 +10065,136 @@ const configureDynamicCss = (() => {
       `)
     }
 
+    if (settings.enableMediaDrag) {
+      cssRules.push(`
+      /* Native X carousel mouse drag */
+      [data-testid="ScrollSnap-List"].cpft-native-drag-enabled {
+        cursor: grab !important;
+        user-select: none !important;
+        -webkit-user-select: none !important;
+      }
+      [data-testid="ScrollSnap-List"].cpft-native-drag-enabled img,
+      [data-testid="ScrollSnap-List"].cpft-native-drag-enabled a {
+        -webkit-user-drag: none !important;
+        user-drag: none !important;
+      }
+      [data-testid="ScrollSnap-List"].cpft-native-dragging {
+        cursor: grabbing !important;
+        scroll-snap-type: none !important;
+        scroll-behavior: auto !important;
+        user-select: none !important;
+        -webkit-user-select: none !important;
+      }
+      [data-testid="ScrollSnap-List"].cpft-native-dragging * {
+        user-select: none !important;
+        -webkit-user-select: none !important;
+        pointer-events: none !important;
+      }
+      `)
+    }
+
+    if (isFullViewEnabled()) {
+      cssRules.push(`
+      /* Full View multi-image grid (multi-image posts in full view) */
+      .cpft-fullview-container {
+        position: relative !important;
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin-top: 12px !important;
+        box-sizing: border-box !important;
+        align-items: start !important;
+      }
+
+      .cpft-fullview-item {
+        position: relative !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        border-radius: 16px !important;
+        overflow: hidden !important;
+        border: 1px solid rgb(207, 217, 222) !important;
+        background-color: rgba(0, 0, 0, 0.02) !important;
+        box-sizing: border-box !important;
+        display: block !important;
+      }
+
+      .cpft-fullview-container[data-cpft-count="3"] > .cpft-fullview-item:nth-child(3),
+      .cpft-fullview-item.cpft-fullview-centered {
+        grid-column: 1 / -1 !important;
+        justify-self: center !important;
+        width: calc(50% - 4px) !important;
+        max-width: 100% !important;
+      }
+
+      body.LightsOut .cpft-fullview-item,
+      body.Dark .cpft-fullview-item {
+        border-color: rgb(47, 51, 54) !important;
+        background-color: rgba(255, 255, 255, 0.03) !important;
+      }
+
+      body.Dim .cpft-fullview-item {
+        border-color: rgb(56, 68, 77) !important;
+        background-color: rgba(255, 255, 255, 0.03) !important;
+      }
+
+      .cpft-fullview-link {
+        display: block !important;
+        width: 100% !important;
+        height: auto !important;
+        text-decoration: none !important;
+        outline: none !important;
+        cursor: pointer !important;
+        border: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 0 !important;
+      }
+
+      .cpft-fullview-img {
+        display: block !important;
+        width: 100% !important;
+        height: auto !important;
+        max-height: 85vh !important;
+        object-fit: contain !important;
+        border-radius: 16px !important;
+        user-select: none !important;
+        -webkit-user-drag: none !important;
+        pointer-events: none !important;
+      }
+
+      .cpft-fullview-link .cpft-carousel-play-badge {
+        position: absolute !important;
+        top: 50% !important;
+        left: 50% !important;
+        transform: translate(-50%, -50%) !important;
+        width: 48px !important;
+        height: 48px !important;
+        border-radius: 50% !important;
+        background: rgba(15, 20, 25, 0.75) !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        pointer-events: none !important;
+        z-index: 2 !important;
+        backdrop-filter: blur(4px) !important;
+        transition: transform 0.15s ease, background-color 0.15s ease !important;
+      }
+
+      .cpft-fullview-link:hover .cpft-carousel-play-badge {
+        background: rgba(29, 155, 240, 0.9) !important;
+        transform: translate(-50%, -50%) scale(1.08) !important;
+      }
+
+      .cpft-fullview-link .cpft-carousel-play-badge svg {
+        width: 24px !important;
+        height: 24px !important;
+        fill: #fff !important;
+      }
+      `)
+    }
+
     let css = cssRules.map(dedent).join('\n')
     if ($style == null) {
       $style = addStyle(css)
@@ -7082,7 +10236,16 @@ const configureFeatureFlags = (() => {
         'responsive_web_nfl_enabled',
         'responsive_web_nhl_enabled',
       ].includes(flag)) return false
-      if (settings.revertMediaCarousel && flag == 'rweb_media_carousel_enabled') return false
+      if (
+        (settings.mediaView === 'grid' || settings.revertMediaCarousel) &&
+        flag == 'rweb_media_carousel_enabled'
+      )
+        return false
+      if (
+        (settings.mediaView === 'default' || settings.mediaView === 'full') &&
+        flag == 'rweb_media_carousel_enabled'
+      )
+        return true
       if (settings.revertProfileTabs && flag == 'responsive_web_profile_redesign_enabled') return false
       if (settings.revertTwemoji && flag == 'responsive_web_native_emojis_enabled') return false
       return isTrue(flag)
@@ -7445,6 +10608,171 @@ const configureThemeCss = (() => {
         `)
       }
     }
+
+    cssRules.push(`
+      @keyframes cpft_spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+      .cpft-translate-header-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        min-width: 28px;
+        min-height: 28px;
+        padding: 0;
+        margin: 0;
+        border: none;
+        border-radius: 9999px;
+        background: transparent;
+        cursor: pointer;
+        outline: none;
+        transition: background-color 0.15s ease, color 0.15s ease;
+        user-select: none;
+        -webkit-user-select: none;
+        align-self: center;
+      }
+      .cpft-translate-header-btn.cpft-translate-state-original {
+        color: #1D9BF0;
+      }
+      .cpft-translate-header-btn.cpft-translate-state-original:hover {
+        background-color: rgba(29, 155, 240, 0.1);
+        color: #1D9BF0;
+      }
+      .cpft-translate-header-btn.cpft-translate-state-translated {
+        color: #71767B;
+      }
+      .cpft-translate-header-btn.cpft-translate-state-translated:hover {
+        background-color: rgba(239, 243, 244, 0.1);
+        color: #e7e9ea;
+      }
+      .cpft-translate-header-btn .cpft-translate-icon {
+        width: 17px;
+        height: 17px;
+        fill: currentColor;
+      }
+      .cpft-translate-header-btn.cpft-translate-loading {
+        color: #1D9BF0;
+      }
+      .cpft-translate-header-btn.cpft-translate-loading .cpft-translate-spinner {
+        width: 16px;
+        height: 16px;
+        animation: cpft_spin 0.75s linear infinite;
+      }
+      .cpft-translate-header-btn.cpft-translate-loading .cpft-translate-spinner circle {
+        stroke: currentColor;
+        stroke-dasharray: 40;
+        stroke-dashoffset: 15;
+      }
+      .cpft-translated-text {
+        color: var(--cpft-text-primary, inherit);
+        user-select: text;
+        white-space: pre-wrap;
+      }
+      .cpft_download_action {
+        display: flex;
+        align-items: center;
+        flex: 1 1 0;
+      }
+      .cpft_download_action.cpft_download_left {
+        order: -1;
+      }
+      .cpft_download_action.cpft_download_right {
+        order: 99;
+      }
+      .cpft_download_button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: none;
+        border: none;
+        padding: 0;
+        margin: 0;
+        cursor: pointer;
+        color: var(--cpft-text-secondary);
+        border-radius: 9999px;
+        outline: none;
+        transition: background-color 0.2s, color 0.2s;
+      }
+      .cpft_download_button:hover {
+        color: rgb(29, 155, 240);
+        background-color: rgba(29, 155, 240, 0.1);
+      }
+      .cpft_download_icon_wrapper {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 34px;
+        height: 34px;
+      }
+      .cpft_download_icon_wrapper svg {
+        width: 18px;
+        height: 18px;
+        fill: currentColor;
+      }
+      .cpft_loading_icon,
+      .cpft_success_icon {
+        display: none;
+      }
+      .cpft_download_button.cpft_loading .cpft_download_icon {
+        display: none;
+      }
+      .cpft_download_button.cpft_loading .cpft_loading_icon {
+        display: block;
+        animation: cpft_spin 0.75s linear infinite;
+      }
+      .cpft_download_button.cpft_loading .cpft_loading_icon circle {
+        stroke: currentColor;
+        stroke-dasharray: 40;
+        stroke-dashoffset: 15;
+      }
+      .cpft_download_button.cpft_success {
+        color: rgb(0, 186, 124) !important;
+      }
+      .cpft_download_button.cpft_success .cpft_download_icon,
+      .cpft_download_button.cpft_success .cpft_loading_icon {
+        display: none;
+      }
+      .cpft_download_button.cpft_success .cpft_success_icon {
+        display: block;
+      }
+      .cpft_download_button.cpft_error {
+        color: rgb(244, 33, 46) !important;
+      }
+      [aria-modal="true"] :is([role="group"], .cpft_download_action) .cpft_download_button {
+        color: rgb(255, 255, 255);
+      }
+      [aria-modal="true"] article[data-testid="tweet"] .cpft_download_button {
+        color: var(--cpft-text-secondary);
+      }
+      .cpft-single-video-card {
+        --cpft-max-video-height: min(70vh, 650px);
+        max-width: min(calc(var(--cpft-max-video-height) * var(--cpft-video-ar, 1)), 100%) !important;
+        margin-left: 0 !important;
+        margin-right: 0 !important;
+        align-self: flex-start !important;
+      }
+      .cpft-single-video-card [data-testid="tweetPhoto"],
+      .cpft-single-video-card [data-testid="videoPlayer"],
+      .cpft-single-video-card [data-testid="videoComponent"] {
+        max-width: 100% !important;
+        width: 100% !important;
+        height: 100% !important;
+        margin-left: 0 !important;
+        margin-right: 0 !important;
+      }
+      :fullscreen .cpft-single-video-card,
+      .cpft-single-video-card:fullscreen,
+      .cpft-single-video-card [data-testid="videoPlayer"]:fullscreen,
+      .cpft-single-video-card video:fullscreen {
+        max-width: 100vw !important;
+        max-height: 100vh !important;
+        width: 100vw !important;
+        height: 100vh !important;
+      }
+    `)
 
     let css = cssRules.map(dedent).join('\n')
     if ($style == null) {
@@ -7944,6 +11272,7 @@ function handlePopup($popup) {
     log('media modal opened')
     isDesktopMediaModalOpen = true
     observeDesktopModalTimeline($popup)
+    tweakMediaModal($popup)
     return {
       tookAction: true,
       onPopupClosed() {
@@ -8342,6 +11671,12 @@ function onIndividualTweetTimelineChange($timeline, seen, options) {
       if (!hideItem && settings.restoreLinkHeadlines) {
         restoreLinkHeadline($tweet)
       }
+
+      if (!hideItem) {
+        addDownloadButton($tweet)
+        processTweetTranslation($tweet)
+        processTweetMediaCarousel(/** @type {HTMLElement} */ ($tweet))
+      }
     }
     else {
       let $article = $item.querySelector('article')
@@ -8639,6 +11974,12 @@ function onTimelineChange($timeline, page, seen, options = {}) {
       if (!hideItem && settings.restoreLinkHeadlines) {
         restoreLinkHeadline($tweet)
       }
+
+      if (!hideItem) {
+        addDownloadButton($tweet)
+        processTweetTranslation($tweet)
+        processTweetMediaCarousel(/** @type {HTMLElement} */ ($tweet))
+      }
     }
     else if (isOnNotificationsTimeline) {
       /** @type {?import("./types").NotificationType} */
@@ -8882,7 +12223,6 @@ function onTitleChange(title) {
   processCurrentPage(route)
 }
 
-let History_push
 let History_replace
 
 function patchHistory() {
@@ -9656,6 +12996,10 @@ async function tweakFocusedTweet($focusedTweet, options) {
       })
     }()
   }
+
+  addDownloadButton($focusedTweet)
+  processTweetTranslation($focusedTweet)
+  processTweetMediaCarousel(/** @type {HTMLElement} */ ($focusedTweet))
 }
 
 async function tweakFollowListPage() {
@@ -10477,6 +13821,7 @@ function onDisabled() {
   // adding a hidden attribute won't hide them by default.
   document.querySelector('#cpftSeparatedTweetsTab')?.remove()
   document.querySelectorAll('.cpft_menu_item').forEach(el => el.remove())
+  document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
 }
 
 /**
@@ -10521,6 +13866,90 @@ function onSettingsChanged(changedSettings = new Set()) {
     if (settings.hideNotifications == 'ignore') {
       hiddenNotificationCount = ''
     }
+  }
+
+  if (changedSettings.has('tweetTranslation')) {
+    if (settings.tweetTranslation === 'off') {
+      teardownAutoTranslation()
+      for (const [tweetId, state] of tweetDisplayState.entries()) {
+        if (state === 'translated') {
+          const $translated = document.querySelector(`.cpft-translated-text[data-cpft-translation-for="${tweetId}"]`)
+          if ($translated) {
+            /** @type {HTMLElement} */ ($translated).style.display = 'none'
+            const $parent = $translated.parentElement
+            const $primary = $parent?.querySelector(`${TWEET_TEXT_SELECTOR}:not(.cpft-translated-text)`)
+            if ($primary) /** @type {HTMLElement} */ ($primary).style.display = ''
+          }
+        }
+      }
+      for (const $btn of document.querySelectorAll('.cpft-translate-header-btn')) {
+        $btn.remove()
+      }
+    } else {
+      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
+        processTweetTranslation($tw)
+      })
+    }
+  }
+
+  if (changedSettings.has('videoLayoutDiagnostics')) {
+    if (!settings.videoLayoutDiagnostics) {
+      teardownVideoDiagnostics()
+    } else {
+      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
+        processSingleVideoMedia($tw)
+      })
+    }
+  }
+
+  if (changedSettings.has('downloadMedia')) {
+    if (!settings.downloadMedia) {
+      document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+    } else {
+      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
+        addDownloadButton($tw)
+      })
+      let modal = document.querySelector('[aria-modal="true"]')
+      if (modal) tweakMediaModal(modal)
+    }
+  }
+  if (changedSettings.has('downloadIconPosition')) {
+    document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+    if (settings.downloadMedia) {
+      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
+        addDownloadButton($tw)
+      })
+      let modal = document.querySelector('[aria-modal="true"]')
+      if (modal) tweakMediaModal(modal)
+    }
+  }
+
+  if (
+    changedSettings.has('mediaView') ||
+    changedSettings.has('enableMediaDrag') ||
+    changedSettings.has('revertMediaCarousel')
+  ) {
+    if (!enabled || settings.mediaView !== 'full') {
+      document.querySelectorAll('.cpft-fullview-container').forEach((el) => {
+        restoreReparentedVideos(/** @type {HTMLElement} */ (el))
+        el.remove()
+      })
+      document.querySelectorAll('.cpft-original-media-hidden').forEach((h) => {
+        h.classList.remove('cpft-original-media-hidden')
+        h.removeAttribute('aria-hidden')
+        delete /** @type {any} */ (h).dataset.cpftCarouselAttached
+      })
+    }
+    if (!enabled || settings.mediaView !== 'default' || !settings.enableMediaDrag) {
+      document
+        .querySelectorAll('.cpft-native-drag-enabled, .cpft-native-dragging')
+        .forEach((el) => {
+          el.classList.remove('cpft-native-drag-enabled', 'cpft-native-dragging')
+        })
+    }
+    document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
+      processTweetMediaCarousel(/** @type {HTMLElement} */ ($tw))
+    })
   }
 
   // Only re-process the current page if navigation wasn't already triggered
@@ -11877,6 +15306,7 @@ const observeOverlays = (() => {
     clear()
     $viewer = $nextViewer
     if (!$viewer) return
+    tweakMediaModal($viewer)
     // Timeline discovery follows loading content and Hide/View post panel replacements
     let path = ''
     let processItems = null
@@ -12158,6 +15588,153 @@ const configureCss = (() => {
       }
       [id^="urt:"] > ul > li[data-index] > :is(.HiddenAd, .HiddenTweet) {
         display: none !important;
+      }
+      .cpft-translate-header-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 34px;
+        height: 34px;
+        border-radius: 9999px;
+        margin-right: 2px;
+        cursor: pointer;
+        background: transparent;
+        border: none;
+        padding: 0;
+        transition: background-color 0.2s ease;
+      }
+      .cpft-translate-header-btn:hover {
+        background-color: rgba(29, 155, 240, 0.1);
+      }
+      .cpft-translate-header-btn .cpft-translate-icon {
+        width: 18px;
+        height: 18px;
+        fill: currentColor;
+      }
+      .cpft-translate-header-btn.cpft-translate-state-original {
+        color: #1D9BF0;
+      }
+      .cpft-translate-header-btn.cpft-translate-state-translated {
+        color: #71767B;
+      }
+      .cpft-translate-header-btn.cpft-translate-loading {
+        color: #1D9BF0;
+      }
+      .cpft-translate-header-btn.cpft-translate-loading .cpft-translate-spinner {
+        width: 16px;
+        height: 16px;
+        animation: cpft_spin 0.75s linear infinite;
+      }
+      .cpft-translate-header-btn.cpft-translate-loading .cpft-translate-spinner circle {
+        stroke: currentColor;
+        stroke-dasharray: 40;
+        stroke-dashoffset: 15;
+      }
+      .cpft-translated-text {
+        color: var(--cpft-text-primary, inherit);
+        user-select: text;
+        white-space: pre-wrap;
+      }
+      .cpft_download_action {
+        display: flex;
+        align-items: center;
+        flex: 1 1 0;
+      }
+      .cpft_download_action.cpft_download_left {
+        order: -1;
+      }
+      .cpft_download_action.cpft_download_right {
+        order: 99;
+      }
+      .cpft_download_button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: none;
+        border: none;
+        padding: 0;
+        margin: 0;
+        cursor: pointer;
+        color: var(--cpft-text-secondary);
+        border-radius: 9999px;
+        outline: none;
+        transition: background-color 0.2s, color 0.2s;
+      }
+      .cpft_download_button:hover {
+        color: rgb(29, 155, 240);
+        background-color: rgba(29, 155, 240, 0.1);
+      }
+      .cpft_download_icon_wrapper {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 34px;
+        height: 34px;
+      }
+      .cpft_download_icon_wrapper svg {
+        width: 18px;
+        height: 18px;
+        fill: currentColor;
+      }
+      .cpft_loading_icon,
+      .cpft_success_icon {
+        display: none;
+      }
+      .cpft_download_button.cpft_loading .cpft_download_icon {
+        display: none;
+      }
+      .cpft_download_button.cpft_loading .cpft_loading_icon {
+        display: block;
+        animation: cpft_spin 0.75s linear infinite;
+      }
+      .cpft_download_button.cpft_loading .cpft_loading_icon circle {
+        stroke: currentColor;
+        stroke-dasharray: 40;
+        stroke-dashoffset: 15;
+      }
+      .cpft_download_button.cpft_success {
+        color: rgb(0, 186, 124) !important;
+      }
+      .cpft_download_button.cpft_success .cpft_download_icon,
+      .cpft_download_button.cpft_success .cpft_loading_icon {
+        display: none;
+      }
+      .cpft_download_button.cpft_success .cpft_success_icon {
+        display: block;
+      }
+      .cpft_download_button.cpft_error {
+        color: rgb(244, 33, 46) !important;
+      }
+      [aria-modal="true"] :is([role="group"], .cpft_download_action) .cpft_download_button {
+        color: rgb(255, 255, 255);
+      }
+      [aria-modal="true"] article[data-testid="tweet"] .cpft_download_button {
+        color: var(--cpft-text-secondary);
+      }
+      .cpft-single-video-card {
+        --cpft-max-video-height: min(70vh, 650px);
+        max-width: min(calc(var(--cpft-max-video-height) * var(--cpft-video-ar, 1)), 100%) !important;
+        margin-left: 0 !important;
+        margin-right: 0 !important;
+        align-self: flex-start !important;
+      }
+      .cpft-single-video-card [data-testid="tweetPhoto"],
+      .cpft-single-video-card [data-testid="videoPlayer"],
+      .cpft-single-video-card [data-testid="videoComponent"] {
+        max-width: 100% !important;
+        width: 100% !important;
+        height: 100% !important;
+        margin-left: 0 !important;
+        margin-right: 0 !important;
+      }
+      :fullscreen .cpft-single-video-card,
+      .cpft-single-video-card:fullscreen,
+      .cpft-single-video-card [data-testid="videoPlayer"]:fullscreen,
+      .cpft-single-video-card video:fullscreen {
+        max-width: 100vw !important;
+        max-height: 100vh !important;
+        width: 100vw !important;
+        height: 100vh !important;
       }
     `]
     /** @type {string[]} */
@@ -12761,6 +16338,136 @@ const configureCss = (() => {
       `)
     }
 
+    if (settings.enableMediaDrag) {
+      cssRules.push(`
+      /* Native X carousel mouse drag */
+      [data-testid="ScrollSnap-List"].cpft-native-drag-enabled {
+        cursor: grab !important;
+        user-select: none !important;
+        -webkit-user-select: none !important;
+      }
+      [data-testid="ScrollSnap-List"].cpft-native-drag-enabled img,
+      [data-testid="ScrollSnap-List"].cpft-native-drag-enabled a {
+        -webkit-user-drag: none !important;
+        user-drag: none !important;
+      }
+      [data-testid="ScrollSnap-List"].cpft-native-dragging {
+        cursor: grabbing !important;
+        scroll-snap-type: none !important;
+        scroll-behavior: auto !important;
+        user-select: none !important;
+        -webkit-user-select: none !important;
+      }
+      [data-testid="ScrollSnap-List"].cpft-native-dragging * {
+        user-select: none !important;
+        -webkit-user-select: none !important;
+        pointer-events: none !important;
+      }
+      `)
+    }
+
+    if (isFullViewEnabled()) {
+      cssRules.push(`
+      /* Full View multi-image grid (multi-image posts in full view) */
+      .cpft-fullview-container {
+        position: relative !important;
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin-top: 12px !important;
+        box-sizing: border-box !important;
+        align-items: start !important;
+      }
+
+      .cpft-fullview-item {
+        position: relative !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        border-radius: 16px !important;
+        overflow: hidden !important;
+        border: 1px solid rgb(207, 217, 222) !important;
+        background-color: rgba(0, 0, 0, 0.02) !important;
+        box-sizing: border-box !important;
+        display: block !important;
+      }
+
+      .cpft-fullview-container[data-cpft-count="3"] > .cpft-fullview-item:nth-child(3),
+      .cpft-fullview-item.cpft-fullview-centered {
+        grid-column: 1 / -1 !important;
+        justify-self: center !important;
+        width: calc(50% - 4px) !important;
+        max-width: 100% !important;
+      }
+
+      body.LightsOut .cpft-fullview-item,
+      body.Dark .cpft-fullview-item {
+        border-color: rgb(47, 51, 54) !important;
+        background-color: rgba(255, 255, 255, 0.03) !important;
+      }
+
+      body.Dim .cpft-fullview-item {
+        border-color: rgb(56, 68, 77) !important;
+        background-color: rgba(255, 255, 255, 0.03) !important;
+      }
+
+      .cpft-fullview-link {
+        display: block !important;
+        width: 100% !important;
+        height: auto !important;
+        text-decoration: none !important;
+        outline: none !important;
+        cursor: pointer !important;
+        border: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 0 !important;
+      }
+
+      .cpft-fullview-img {
+        display: block !important;
+        width: 100% !important;
+        height: auto !important;
+        max-height: 85vh !important;
+        object-fit: contain !important;
+        border-radius: 16px !important;
+        user-select: none !important;
+        -webkit-user-drag: none !important;
+        pointer-events: none !important;
+      }
+
+      .cpft-fullview-link .cpft-carousel-play-badge {
+        position: absolute !important;
+        top: 50% !important;
+        left: 50% !important;
+        transform: translate(-50%, -50%) !important;
+        width: 48px !important;
+        height: 48px !important;
+        border-radius: 50% !important;
+        background: rgba(15, 20, 25, 0.75) !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        pointer-events: none !important;
+        z-index: 2 !important;
+        backdrop-filter: blur(4px) !important;
+        transition: transform 0.15s ease, background-color 0.15s ease !important;
+      }
+
+      .cpft-fullview-link:hover .cpft-carousel-play-badge {
+        background: rgba(29, 155, 240, 0.9) !important;
+        transform: translate(-50%, -50%) scale(1.08) !important;
+      }
+
+      .cpft-fullview-link .cpft-carousel-play-badge svg {
+        width: 24px !important;
+        height: 24px !important;
+        fill: #fff !important;
+      }
+      `)
+    }
+
     let css = cssRules.map(dedent).join('\n')
     if (!css) {
       $style?.remove()
@@ -12933,6 +16640,11 @@ function createIndividualTweetTimelineProcessor(tweetPath = currentPagePath) {
       let ad = type == 'PROMOTED_TWEET' || type == 'PAID_PARTNERSHIP' && reply
       $item.classList.toggle('HiddenAd', ad)
       $item.classList.toggle('HiddenTweet', hidden)
+      if (!hidden && $tweet) {
+        addDownloadButton($tweet)
+        processTweetTranslation($tweet)
+        processTweetMediaCarousel(/** @type {HTMLElement} */ ($tweet))
+      }
     }
   }
 }
@@ -13654,6 +17366,9 @@ function restoreFocusedTweetMetrics($focused, tweetPath, readState) {
  */
 function tweakFocusedTweet($focused, tweetPath, readState) {
   processUnavailableTweetContent($focused)
+  addDownloadButton($focused)
+  processTweetTranslation($focused)
+  processTweetMediaCarousel(/** @type {HTMLElement} */ ($focused))
   let cleanupLocation = null
   if (settings.addFocusedTweetAccountLocation) {
     let $time = $focused.querySelector(`a[href="${tweetPath}"][data-base-ui-tooltip-trigger]`)
@@ -14034,6 +17749,7 @@ function onDebugChanged() {
 }
 
 function onDisabled() {
+  document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
   configureTitleSetter()
   configureVideoLooping()
   configureFastBlock()
@@ -14070,6 +17786,61 @@ function onSettingsChanged(changedSettings = new Set()) {
   if (!hasSeparatedTweetsTimeline() || settings.disableHomeTimeline) separatedTweetsTimelineSelected = false
   onTitleChange(document.title, {force: true})
   if (changedSettings.has('revertXBranding') || changedSettings.has('hideNotifications')) observeFavicon()
+  if (changedSettings.has('tweetTranslation')) {
+    if (settings.tweetTranslation === 'off') {
+      teardownAutoTranslation()
+      for (const $btn of document.querySelectorAll('.cpft-translate-header-btn')) {
+        $btn.remove()
+      }
+    }
+  }
+  if (changedSettings.has('videoLayoutDiagnostics') && !settings.videoLayoutDiagnostics) {
+    teardownVideoDiagnostics()
+  }
+  if (changedSettings.has('downloadMedia')) {
+    if (!settings.downloadMedia) {
+      document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+    } else {
+      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
+        addDownloadButton($tw)
+      })
+    }
+  }
+  if (changedSettings.has('downloadIconPosition')) {
+    document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+    if (settings.downloadMedia) {
+      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
+        addDownloadButton($tw)
+      })
+    }
+  }
+  if (
+    changedSettings.has('mediaView') ||
+    changedSettings.has('enableMediaDrag') ||
+    changedSettings.has('revertMediaCarousel')
+  ) {
+    if (!enabled || settings.mediaView !== 'full') {
+      document.querySelectorAll('.cpft-fullview-container').forEach((el) => {
+        restoreReparentedVideos(/** @type {HTMLElement} */ (el))
+        el.remove()
+      })
+      document.querySelectorAll('.cpft-original-media-hidden').forEach((h) => {
+        h.classList.remove('cpft-original-media-hidden')
+        h.removeAttribute('aria-hidden')
+        delete /** @type {any} */ (h).dataset.cpftCarouselAttached
+      })
+    }
+    if (!enabled || settings.mediaView !== 'default' || !settings.enableMediaDrag) {
+      document
+        .querySelectorAll('.cpft-native-drag-enabled, .cpft-native-dragging')
+        .forEach((el) => {
+          el.classList.remove('cpft-native-drag-enabled', 'cpft-native-dragging')
+        })
+    }
+    document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
+      processTweetMediaCarousel(/** @type {HTMLElement} */ ($tw))
+    })
+  }
   observeOverlays.refresh()
 }
 

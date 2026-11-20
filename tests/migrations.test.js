@@ -382,4 +382,220 @@ describe('release-based storage migrations', () => {
     await expect(runSettingsMigrations('5.2.0')).rejects.toThrow('Unknown storage migration: 5.2.0')
     expect(browser.storage.pendingStorageMigration).toBe('5.2.0')
   })
+
+  test('migrates custom translation, video diagnostics, and 5 downloader preferences into settings', async () => {
+    loadStorage({
+      tweetTranslation: 'auto',
+      videoLayoutDiagnostics: true,
+      downloadMedia: true,
+      downloadFilenameFormat: '{yyyy}-{mm}-{dd}-{username}-{tweet_id}',
+      downloadSubfolder: 'TwitterMedia',
+      downloadVideoQuality: 'lowest',
+      downloadIconPosition: 'right',
+    })
+
+    await migrateFrom('4.25.0', '5.0.0')
+
+    expect(browser.storage).toEqual({
+      settings: {
+        tweetTranslation: 'auto',
+        videoLayoutDiagnostics: true,
+        downloadMedia: true,
+        downloadFilenameFormat: '{yyyy}-{mm}-{dd}-{username}-{tweet_id}',
+        downloadSubfolder: 'TwitterMedia',
+        downloadVideoQuality: 'lowest',
+        downloadIconPosition: 'right',
+      },
+    })
+  })
+
+  test.each([
+    ['grid', true],
+    ['full', true],
+    ['default', false],
+  ])('migrates mediaView=%s and syncs revertMediaCarousel=%s', async (value, expected) => {
+    loadStorage({ mediaView: value })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: {
+        mediaView: value,
+        revertMediaCarousel: expected,
+      },
+    })
+  })
+
+  test('migrates horizontalMediaCarousel=true to mediaView=default, enableMediaDrag=true, revertMediaCarousel=false when mediaView is absent', async () => {
+    loadStorage({ horizontalMediaCarousel: true })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: {
+        mediaView: 'default',
+        enableMediaDrag: true,
+        revertMediaCarousel: false,
+      },
+    })
+  })
+
+  test('migrates horizontalMediaCarousel=false to mediaView=grid, revertMediaCarousel=true when mediaView is absent', async () => {
+    loadStorage({ horizontalMediaCarousel: false })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: {
+        mediaView: 'grid',
+        revertMediaCarousel: true,
+      },
+    })
+  })
+
+  test('prefers mediaView over horizontalMediaCarousel when both are present', async () => {
+    loadStorage({
+      mediaView: 'default',
+      horizontalMediaCarousel: false,
+    })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: {
+        mediaView: 'default',
+        revertMediaCarousel: false,
+      },
+    })
+  })
+
+  test('migrates enableMediaDrag into settings', async () => {
+    loadStorage({
+      enableMediaDrag: true,
+      tweetTranslation: 'manual',
+    })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: {
+        enableMediaDrag: true,
+        tweetTranslation: 'manual',
+      },
+    })
+    expect(browser.storage.enableMediaDrag).toBeUndefined()
+  })
+
+  test.each([
+    ['themed', true],
+    ['monochrome', false],
+  ])('converts followButtonStyle=%s to themeFollowButtons=%s', async (value, expected) => {
+    loadStorage({ followButtonStyle: value })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: { themeFollowButtons: expected },
+    })
+  })
+
+  test.each([
+    ['default', false],
+    ['650', true],
+    ['700', true],
+    ['750', true],
+    ['800', true],
+    ['full', true],
+  ])('converts timelineWidth=%s to fullWidthContent=%s', async (value, expected) => {
+    loadStorage({ timelineWidth: value })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: { fullWidthContent: expected },
+    })
+  })
+
+  test('preserves unrelated top-level storage keys during migration', async () => {
+    loadStorage({
+      accountEmail: 'user@example.com',
+      collapsedGroups: ['media', 'timeline'],
+      debug: true,
+      debugLogTimelineStats: false,
+      enabled: true,
+      lastLayout: 'desktop',
+      syncSettings: true,
+      token: 'sync-token-12345',
+      tweetTranslation: 'manual',
+    })
+
+    await migrateFrom('4.25.0', '5.0.0')
+
+    expect(browser.storage).toEqual({
+      accountEmail: 'user@example.com',
+      collapsedGroups: ['media', 'timeline'],
+      debug: true,
+      debugLogTimelineStats: false,
+      enabled: true,
+      lastLayout: 'desktop',
+      syncSettings: true,
+      token: 'sync-token-12345',
+      settings: {
+        tweetTranslation: 'manual',
+      },
+    })
+  })
+
+  test('simulates migration on a complete representative v4 flat storage snapshot', async () => {
+    loadStorage({
+      version: 'desktop',
+      enabled: true,
+      debug: false,
+      debugLogTimelineStats: false,
+      // Custom and renamed features
+      alwaysUseLatestTweets: true,
+      tweetTranslation: 'manual',
+      videoLayoutDiagnostics: false,
+      downloadMedia: true,
+      downloadFilenameFormat: '{yyyy}-{mm}-{dd}-{username}-{tweet_id}',
+      downloadSubfolder: 'Twitter',
+      downloadVideoQuality: 'highest',
+      downloadIconPosition: 'left',
+      mediaView: 'grid',
+      horizontalMediaCarousel: false,
+      enableMediaDrag: true,
+      followButtonStyle: 'themed',
+      timelineWidth: '700',
+      hideGrokNav: true,
+      hideTotalTweetsMetrics: true,
+      twitterBlueChecks: 'dim',
+      replaceLogo: true,
+      // Unrelated storage keys
+      syncSettings: false,
+      accountEmail: 'tester@test.com',
+      token: 'tok_abc',
+    })
+
+    await migrateFrom('4.25.0', '5.0.0')
+
+    expect(browser.storage).toEqual({
+      lastLayout: 'desktop',
+      enabled: true,
+      debug: false,
+      debugLogTimelineStats: false,
+      syncSettings: false,
+      accountEmail: 'tester@test.com',
+      token: 'tok_abc',
+      settings: {
+        defaultToFollowing: true,
+        tweetTranslation: 'manual',
+        videoLayoutDiagnostics: false,
+        downloadMedia: true,
+        downloadFilenameFormat: '{yyyy}-{mm}-{dd}-{username}-{tweet_id}',
+        downloadSubfolder: 'Twitter',
+        downloadVideoQuality: 'highest',
+        downloadIconPosition: 'left',
+        mediaView: 'grid',
+        enableMediaDrag: true,
+        revertMediaCarousel: true,
+        themeFollowButtons: true,
+        fullWidthContent: true,
+        hideGrok: true,
+        hideProfileHeaderMetrics: true,
+        premiumBlueChecks: 'replace',
+        revertXBranding: true,
+      },
+    })
+    expect(browser.storage.enableMediaDrag).toBeUndefined()
+    expect(browser.storage.mediaView).toBeUndefined()
+    expect(browser.storage.horizontalMediaCarousel).toBeUndefined()
+    expect(browser.storage.followButtonStyle).toBeUndefined()
+    expect(browser.storage.timelineWidth).toBeUndefined()
+  })
 })

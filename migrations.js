@@ -75,6 +75,15 @@ async function migrateUserSettingsToSettingsObject() {
       rename: 'premiumBlueChecks',
       convert: (value) => (value == 'dim' ? 'replace' : value),
     },
+    hideMessagesBottomNavItem: { rename: 'hideChatNav' },
+    followButtonStyle: {
+      rename: 'themeFollowButtons',
+      convert: (value) => value === 'themed',
+    },
+    timelineWidth: {
+      rename: 'fullWidthContent',
+      convert: (value) => Boolean(value && value !== 'default'),
+    },
   }
   for (const [key, value] of Object.entries(storedConfig)) {
     if (extensionConfigKeys.has(key)) continue
@@ -82,6 +91,7 @@ async function migrateUserSettingsToSettingsObject() {
     keysToRemove.push(key)
     // These were merged above using the saved layout rather than copied separately
     if (key == 'hideChatNav' || key == 'hideMessagesBottomNavItem') continue
+    if (key == 'horizontalMediaCarousel' && Object.hasOwn(storedConfig, 'mediaView')) continue
     // Migrate or copy expected settings keys
     if (Object.hasOwn(migrations, key)) {
       const migration = migrations[key]
@@ -92,6 +102,23 @@ async function migrateUserSettingsToSettingsObject() {
     } else if (Object.hasOwn(DEFAULT_SETTINGS, key)) {
       if (!Object.hasOwn(existingSettings, key)) settings[key] = value
     }
+  }
+
+  // Normalize legacy media view configurations
+  if (storedConfig.horizontalMediaCarousel !== undefined && !storedConfig.mediaView) {
+    if (storedConfig.horizontalMediaCarousel === true) {
+      if (!Object.hasOwn(existingSettings, 'mediaView')) settings.mediaView = 'default'
+      if (!Object.hasOwn(existingSettings, 'enableMediaDrag')) settings.enableMediaDrag = true
+    } else {
+      if (!Object.hasOwn(existingSettings, 'mediaView')) settings.mediaView = 'grid'
+    }
+  }
+  if (storedConfig.mediaView === 'carousel') {
+    settings.mediaView = 'default'
+    if (!Object.hasOwn(existingSettings, 'enableMediaDrag')) settings.enableMediaDrag = true
+  }
+  if (settings.mediaView) {
+    settings.revertMediaCarousel = settings.mediaView === 'grid' || settings.mediaView === 'full'
   }
   await set({
     settings,

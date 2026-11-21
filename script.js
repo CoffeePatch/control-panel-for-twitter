@@ -11025,107 +11025,77 @@ const configureCss = (() => {
       let isFullWidth = isFullWidthTimeline()
       let shouldReclaimSidebar = isFullWidth
       let alignment = settings.timelineAlignment || 'default'
+      let navWidth = (settings.showLabels === "always") ? "275px" : "68px"
+
+      // 1. Navigation Rail & Main Flex Container
+      // The navigation rail geometry must remain strictly constant across all alignment and width modes.
+      cssRules.push(`
+      @media only screen and (min-width: 988px) {
+        header[role="banner"] {
+          flex-grow: 0 !important;
+          flex-shrink: 0 !important;
+          width: ${navWidth} !important;
+          min-width: ${navWidth} !important;
+          max-width: ${navWidth} !important;
+          align-items: flex-start !important;
+          overflow: visible !important;
+        }
+        header[role="banner"] > div {
+          position: fixed !important;
+          top: 0 !important;
+          left: 0 !important;
+          bottom: 0 !important;
+          width: ${navWidth} !important;
+          min-width: ${navWidth} !important;
+          max-width: ${navWidth} !important;
+          align-items: flex-start !important;
+          overflow: visible !important;
+          z-index: 999 !important;
+        }
+        header[role="banner"] > div > div {
+          width: ${navWidth} !important;
+          min-width: ${navWidth} !important;
+          max-width: ${navWidth} !important;
+          align-items: flex-start !important;
+          overflow: visible !important;
+          box-sizing: border-box !important;
+        }
+        header[role="banner"] > div > div > div {
+          width: ${navWidth} !important;
+          min-width: ${navWidth} !important;
+          max-width: ${navWidth} !important;
+          align-items: ${settings.showLabels === 'always' ? 'stretch' : 'flex-start'} !important;
+          overflow: visible !important;
+          box-sizing: border-box !important;
+          ${settings.showLabels !== 'always' ? 'padding-left: 9px !important; padding-right: 9px !important;' : 'padding-left: 8px !important; padding-right: 8px !important;'}
+        }
+        main[role="main"] {
+          flex-grow: 1 !important;
+          flex-shrink: 1 !important;
+          width: calc(100% - ${navWidth}) !important;
+          max-width: calc(100% - ${navWidth}) !important;
+          box-sizing: border-box !important;
+          align-items: stretch !important;
+        }
+        body:not(.Search) main[role="main"] > div {
+          width: 100% !important;
+          max-width: 100% !important;
+          margin: 0 !important;
+        }
+        body:not(.Search) main[role="main"] > div > div,
+        body:not(.Search) main[role="main"] div:has(> ${Selectors.PRIMARY_COLUMN}) {
+          width: 100% !important;
+          max-width: 100% !important;
+          display: flex !important;
+          flex-direction: row !important;
+          align-items: stretch !important;
+        }
+      }
+      `)
 
       if (isFullWidth) {
-        let navWidth = (settings.showLabels === "always") ? "275px" : "68px"
-
-        // Dock navigation rail firmly to the left edge
         cssRules.push(`
         @media only screen and (min-width: 988px) {
-          header[role="banner"] {
-            flex-grow: 0 !important;
-            flex-shrink: 0 !important;
-            width: ${navWidth} !important;
-            min-width: ${navWidth} !important;
-            max-width: ${navWidth} !important;
-            align-items: flex-start !important;
-            overflow: visible !important;
-          }
-          header[role="banner"] > div {
-            position: fixed !important;
-            top: 0 !important;
-            left: 0 !important;
-            bottom: 0 !important;
-            width: ${navWidth} !important;
-            min-width: ${navWidth} !important;
-            max-width: ${navWidth} !important;
-            align-items: flex-start !important;
-            overflow: visible !important;
-            z-index: 999 !important;
-          }
-          header[role="banner"] > div > div {
-            width: ${navWidth} !important;
-            min-width: ${navWidth} !important;
-            max-width: ${navWidth} !important;
-            align-items: flex-start !important;
-            overflow: visible !important;
-            box-sizing: border-box !important;
-          }
-          header[role="banner"] > div > div > div {
-            width: ${navWidth} !important;
-            min-width: ${navWidth} !important;
-            max-width: ${navWidth} !important;
-            align-items: ${settings.showLabels === 'always' ? 'stretch' : 'flex-start'} !important;
-            overflow: visible !important;
-            box-sizing: border-box !important;
-            ${settings.showLabels !== 'always' ? 'padding-left: 9px !important; padding-right: 9px !important;' : 'padding-left: 8px !important; padding-right: 8px !important;'}
-          }
-          main[role="main"] {
-            flex-grow: 1 !important;
-            width: calc(100% - ${navWidth}) !important;
-            max-width: calc(100% - ${navWidth}) !important;
-            box-sizing: border-box !important;
-          }
-        }
-        `)
-
-        if (alignment === 'left') {
-          cssRules.push(`
-          @media only screen and (min-width: 988px) {
-            main[role="main"] {
-              align-items: flex-start !important;
-            }
-            body:not(.Search) main[role="main"] > div {
-              margin-left: 0 !important;
-              margin-right: auto !important;
-            }
-          }
-          `)
-        } else if (alignment === 'right') {
-          cssRules.push(`
-          @media only screen and (min-width: 988px) {
-            main[role="main"] {
-              align-items: flex-end !important;
-            }
-            body:not(.Search) main[role="main"] > div {
-              margin-left: auto !important;
-              margin-right: 0 !important;
-            }
-          }
-          `)
-        } else {
-          cssRules.push(`
-          @media only screen and (min-width: 988px) {
-            main[role="main"] {
-              align-items: center !important;
-            }
-            body:not(.Search) main[role="main"] > div {
-              margin: 0 auto !important;
-            }
-          }
-          `)
-        }
-
-        cssRules.push(`
-        @media only screen and (min-width: 988px) {
-          body:not(.Search) main[role="main"] > div {
-            width: 100% !important;
-            max-width: 100% !important;
-          }
-          body:not(.Search) main[role="main"] > div > div {
-            width: 100% !important;
-            max-width: 100% !important;
-          }
           body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
             width: 100% !important;
             max-width: 100% !important;
@@ -11164,118 +11134,51 @@ const configureCss = (() => {
             timelineWidthPx = w
           }
         }
-        let wrapperWidth = timelineWidthPx + 390
-        let navWidth = (settings.showLabels === "always") ? "275px" : "68px"
 
-        if (settings.showLabels !== 'always') {
-          cssRules.push(`
-          @media only screen and (min-width: 988px) {
-            header[role="banner"] {
-              flex-grow: 0 !important;
-              flex-shrink: 0 !important;
-              width: ${navWidth} !important;
-              min-width: ${navWidth} !important;
-              max-width: ${navWidth} !important;
-              align-items: flex-start !important;
-              overflow: visible !important;
-            }
-            header[role="banner"] > div {
-              position: fixed !important;
-              top: 0 !important;
-              left: 0 !important;
-              bottom: 0 !important;
-              width: ${navWidth} !important;
-              min-width: ${navWidth} !important;
-              max-width: ${navWidth} !important;
-              align-items: flex-start !important;
-              overflow: visible !important;
-              z-index: 999 !important;
-            }
-            header[role="banner"] > div > div {
-              width: ${navWidth} !important;
-              min-width: ${navWidth} !important;
-              max-width: ${navWidth} !important;
-              align-items: flex-start !important;
-              overflow: visible !important;
-              box-sizing: border-box !important;
-            }
-            header[role="banner"] > div > div > div {
-              width: ${navWidth} !important;
-              min-width: ${navWidth} !important;
-              max-width: ${navWidth} !important;
-              align-items: flex-start !important;
-              overflow: visible !important;
-              box-sizing: border-box !important;
-              padding-left: 9px !important;
-              padding-right: 9px !important;
-            }
-            main[role="main"] {
-              flex-grow: 1 !important;
-              width: calc(100% - ${navWidth}) !important;
-              max-width: calc(100% - ${navWidth}) !important;
-              box-sizing: border-box !important;
-            }
-          }
-          `)
-        }
-
+        let timelineMarginRule = ''
         if (alignment === 'left') {
-          cssRules.push(`
-          @media only screen and (min-width: 988px) {
-            main[role="main"] {
-              align-items: flex-start !important;
-            }
-            body:not(.Search) main[role="main"] > div {
-              margin-left: 0 !important;
-              margin-right: auto !important;
-            }
-          }
-          `)
+          timelineMarginRule = `
+            margin-left: 0 !important;
+            margin-right: auto !important;
+          `
         } else if (alignment === 'right') {
-          cssRules.push(`
-          @media only screen and (min-width: 988px) {
-            main[role="main"] {
-              align-items: flex-end !important;
-            }
-            body:not(.Search) main[role="main"] > div {
-              margin-left: auto !important;
-              margin-right: 0 !important;
-            }
-          }
-          `)
-        } else if (alignment === 'center') {
-          cssRules.push(`
-          @media only screen and (min-width: 988px) {
-            main[role="main"] {
-              align-items: center !important;
-            }
-            body:not(.Search) main[role="main"] > div {
-              margin: 0 auto !important;
-            }
-          }
-          `)
+          timelineMarginRule = `
+            margin-left: auto !important;
+            margin-right: 24px !important;
+          `
+        } else {
+          timelineMarginRule = `
+            margin-left: auto !important;
+            margin-right: auto !important;
+          `
         }
+
+        cssRules.push(`
+        @media only screen and (min-width: 988px) {
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) {
+            width: 350px !important;
+            min-width: 350px !important;
+            max-width: 350px !important;
+            flex-grow: 0 !important;
+            flex-shrink: 0 !important;
+            margin-left: 0 !important;
+            margin-right: 16px !important;
+            display: flex !important;
+          }
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
+            width: ${timelineWidthPx}px !important;
+            max-width: ${timelineWidthPx}px !important;
+            flex-grow: 0 !important;
+            flex-shrink: 0 !important;
+            ${timelineMarginRule}
+            box-sizing: border-box !important;
+          }
+        }
+        `)
 
         if (!isDefaultWidth) {
           cssRules.push(`
           @media only screen and (min-width: 988px) {
-            body:not(.Search) main[role="main"] > div {
-              width: ${wrapperWidth}px !important;
-              max-width: 100% !important;
-            }
-            body:not(.Search) main[role="main"] > div > div {
-              width: 100% !important;
-              max-width: 100% !important;
-            }
-            body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
-              width: ${timelineWidthPx}px !important;
-              max-width: ${timelineWidthPx}px !important;
-              flex-grow: 0 !important;
-              flex-shrink: 0 !important;
-              margin-left: 0 !important;
-              margin-right: 0 !important;
-              box-sizing: border-box !important;
-            }
             body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div,
             body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div,
             body:not(.Search) ${Selectors.PRIMARY_COLUMN} section,
@@ -11365,15 +11268,20 @@ const configureCss = (() => {
             padding: 0 !important;
             margin: 0 !important;
             border: 1px solid rgba(128, 128, 128, 0.3) !important;
-            background-color: var(--cpft-btn-bg, rgba(239, 243, 244, 0.1)) !important;
+            background-color: transparent !important;
             transition: background-color 0.2s, border-color 0.2s, transform 0.15s !important;
             box-sizing: border-box !important;
             cursor: pointer !important;
           }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded):hover > div:first-child > div {
-            background-color: var(--cpft-hover-bg, rgba(239, 243, 244, 0.2)) !important;
+            background-color: var(--cpft-hover-bg, rgba(239, 243, 244, 0.15)) !important;
             border-color: rgba(29, 155, 240, 0.6) !important;
             transform: scale(1.05) !important;
+          }
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded):focus-visible > div:first-child > div,
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded) > div:first-child > div:focus-visible {
+            outline: 2px solid rgb(29, 155, 240) !important;
+            outline-offset: 2px !important;
           }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded) input {
             width: 0 !important;
@@ -11512,15 +11420,20 @@ const configureCss = (() => {
             padding: 0 !important;
             margin: 0 !important;
             border: 1px solid rgba(128, 128, 128, 0.3) !important;
-            background-color: var(--cpft-btn-bg, rgba(239, 243, 244, 0.1)) !important;
+            background-color: transparent !important;
             transition: background-color 0.2s, border-color 0.2s, transform 0.15s !important;
             box-sizing: border-box !important;
             cursor: pointer !important;
           }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded):hover > div:first-child > div {
-            background-color: var(--cpft-hover-bg, rgba(239, 243, 244, 0.2)) !important;
+            background-color: var(--cpft-hover-bg, rgba(239, 243, 244, 0.15)) !important;
             border-color: rgba(29, 155, 240, 0.6) !important;
             transform: scale(1.05) !important;
+          }
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded):focus-visible > div:first-child > div,
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded) > div:first-child > div:focus-visible {
+            outline: 2px solid rgb(29, 155, 240) !important;
+            outline-offset: 2px !important;
           }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded) input {
             width: 0 !important;

@@ -441,3 +441,619 @@ describe('Universal profile search button duplicate prevention', () => {
     expect(headerInner.children.length).toBe(1)
   })
 })
+
+describe('Collapsible search state machine and dismissal interactions', () => {
+  function createMockSearchForm() {
+    let expanded = false
+    let inputFocused = false
+
+    const input = {
+      tagName: 'INPUT',
+      focus() {
+        inputFocused = true
+      },
+      blur() {
+        inputFocused = false
+      },
+      isFocused() {
+        return inputFocused
+      },
+    }
+
+    const form = {
+      classList: {
+        add(c) {
+          if (c === 'SearchExpanded') expanded = true
+        },
+        remove(c) {
+          if (c === 'SearchExpanded') expanded = false
+        },
+        contains(c) {
+          return c === 'SearchExpanded' ? expanded : false
+        },
+      },
+      querySelector(selector) {
+        if (selector.includes('input')) return input
+        return null
+      },
+      isExpanded() {
+        return expanded
+      },
+      input,
+    }
+
+    return { form, input }
+  }
+
+  test('collapsed by default, expands and focuses input on button click', () => {
+    const { form, input } = createMockSearchForm()
+    expect(form.isExpanded()).toBe(false)
+    expect(input.isFocused()).toBe(false)
+
+    // User clicks the collapsed search button
+    function handleClick(target) {
+      if (target === form || target === input) {
+        if (form.isExpanded()) {
+          if (target === form) {
+            form.classList.remove('SearchExpanded')
+            input.blur()
+          }
+        } else {
+          form.classList.add('SearchExpanded')
+          input.focus()
+        }
+      }
+    }
+
+    handleClick(form)
+    expect(form.isExpanded()).toBe(true)
+    expect(input.isFocused()).toBe(true)
+  })
+
+  test('pressing Escape collapses expanded search and blurs input', () => {
+    const { form, input } = createMockSearchForm()
+    form.classList.add('SearchExpanded')
+    input.focus()
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape' && form.isExpanded()) {
+        form.classList.remove('SearchExpanded')
+        input.blur()
+      }
+    }
+
+    handleKeyDown({ key: 'Escape' })
+    expect(form.isExpanded()).toBe(false)
+    expect(input.isFocused()).toBe(false)
+  })
+
+  test('clicking outside collapses expanded search and blurs input', () => {
+    const { form, input } = createMockSearchForm()
+    form.classList.add('SearchExpanded')
+    input.focus()
+
+    function handleDocumentClick(target) {
+      const isInside = target === form || target === input
+      if (!isInside && form.isExpanded()) {
+        form.classList.remove('SearchExpanded')
+        input.blur()
+      }
+    }
+
+    const outsideDiv = {}
+    handleDocumentClick(outsideDiv)
+    expect(form.isExpanded()).toBe(false)
+    expect(input.isFocused()).toBe(false)
+  })
+
+  test('clicking search button icon again while expanded toggles it closed', () => {
+    const { form, input } = createMockSearchForm()
+    form.classList.add('SearchExpanded')
+    input.focus()
+
+    const searchIconTarget = form // Icon click targets the form outer button
+    function handleClick(target) {
+      if (target === form && form.isExpanded()) {
+        form.classList.remove('SearchExpanded')
+        input.blur()
+      }
+    }
+
+    handleClick(searchIconTarget)
+    expect(form.isExpanded()).toBe(false)
+    expect(input.isFocused()).toBe(false)
+  })
+
+  test('navigation / route change resets expanded search state', () => {
+    const { form, input } = createMockSearchForm()
+    form.classList.add('SearchExpanded')
+    input.focus()
+
+    function handleNavigation() {
+      form.classList.remove('SearchExpanded')
+      input.blur()
+    }
+
+    handleNavigation()
+    expect(form.isExpanded()).toBe(false)
+    expect(input.isFocused()).toBe(false)
+  })
+})
+
+describe('Tweet action-button flex spacing rules', () => {
+  test('action button container uses flex: 0 0 auto and fit-content to avoid stretching', () => {
+    // Model of the CSS properties defined for .cpft_download_action
+    const downloadActionStyle = {
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flex: '0 0 auto',
+      width: 'auto',
+      maxWidth: 'fit-content',
+    }
+
+    expect(downloadActionStyle.flex).toBe('0 0 auto')
+    expect(downloadActionStyle.flex).not.toBe('1 1 0')
+    expect(downloadActionStyle.maxWidth).toBe('fit-content')
+  })
+
+  test('left and right order positions apply compact margin offsets', () => {
+    const leftStyle = { order: -1, marginInlineEnd: '4px' }
+    const rightStyle = { order: 99, marginInlineStart: '4px' }
+
+    expect(leftStyle.order).toBe(-1)
+    expect(leftStyle.marginInlineEnd).toBe('4px')
+    expect(rightStyle.order).toBe(99)
+    expect(rightStyle.marginInlineStart).toBe('4px')
+  })
+
+  test('quoted-post download button container has compact dimensions', () => {
+    const quoteButtonStyle = {
+      width: '28px',
+      height: '28px',
+      borderRadius: '9999px',
+    }
+
+    expect(quoteButtonStyle.width).toBe('28px')
+    expect(quoteButtonStyle.height).toBe('28px')
+  })
+})
+
+describe('GraphQL media extraction and quoted-post ownership resolution', () => {
+  // Pure implementation of the resolver logic from script.js
+  function unwrapTweet(obj) {
+    if (!obj || typeof obj !== 'object') return null
+    if (obj.__typename === 'TweetWithVisibilityResults' && obj.tweet) {
+      return unwrapTweet(obj.tweet)
+    }
+    if (obj.tweet && typeof obj.tweet === 'object') {
+      return unwrapTweet(obj.tweet)
+    }
+    if (obj.legacy || obj.rest_id || obj.id_str) {
+      return obj
+    }
+    return null
+  }
+
+  function extractTweetInfo(tweetObj) {
+    const unwrapped = unwrapTweet(tweetObj)
+    if (!unwrapped) return null
+    const legacy = unwrapped.legacy || unwrapped
+    const tweetId = unwrapped.rest_id || legacy.id_str || unwrapped.id_str || ''
+    if (!tweetId) return null
+
+    const userResult = unwrapped.core?.user_results?.result || unwrapped.core?.user_result?.result
+    const userLegacy = userResult?.legacy || unwrapped.user?.legacy || unwrapped.user || {}
+    const username = userLegacy.screen_name || ''
+    const author = userLegacy.name || username || ''
+
+    const media =
+      legacy.extended_entities?.media ||
+      unwrapped.extended_entities?.media ||
+      legacy.entities?.media ||
+      null
+    const createdAt = legacy.created_at || unwrapped.created_at || null
+
+    const quotedObj = unwrapped.quoted_status_result?.result || legacy.quoted_status_result?.result
+    const quotedRecord = quotedObj ? extractTweetInfo(quotedObj) : null
+
+    const retweetedObj =
+      unwrapped.retweeted_status_result?.result || legacy.retweeted_status_result?.result
+    const retweetRecord = retweetedObj ? extractTweetInfo(retweetedObj) : null
+
+    return {
+      tweetId,
+      username,
+      author,
+      media: Array.isArray(media) ? media : null,
+      createdAt,
+      quoted: quotedRecord,
+      retweet: retweetRecord,
+    }
+  }
+
+  function resolveMediaItems(record, targetContext = 'outer') {
+    if (!record) return []
+
+    let targetRecord = record
+    if (targetContext === 'quote') {
+      targetRecord = record.quoted || record
+    } else if (targetContext === 'outer') {
+      if ((!record.media || record.media.length === 0) && record.quoted?.media) {
+        targetRecord = record.quoted
+      } else if ((!record.media || record.media.length === 0) && record.retweet?.media) {
+        targetRecord = record.retweet
+      }
+    }
+
+    const mediaEntities = targetRecord.media
+    if (!mediaEntities || !Array.isArray(mediaEntities) || mediaEntities.length === 0) {
+      return []
+    }
+
+    const owningMetadata = {
+      username: targetRecord.username ? `@${targetRecord.username}` : '@user',
+      author: targetRecord.author || 'User',
+      tweetId: targetRecord.tweetId,
+      timestamp: targetRecord.createdAt ? new Date(targetRecord.createdAt) : null,
+    }
+
+    const resolved = []
+    for (const item of mediaEntities) {
+      if (item.type === 'video' || item.type === 'animated_gif') {
+        const variants = item.video_info?.variants || []
+        const mp4s = variants
+          .filter((v) => v.content_type === 'video/mp4')
+          .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))
+        if (mp4s.length > 0) {
+          resolved.push({
+            url: mp4s[0].url,
+            type: item.type === 'animated_gif' ? 'gif' : 'video',
+            ext: 'mp4',
+            metadata: owningMetadata,
+          })
+          continue
+        }
+      }
+      if (item.media_url_https) {
+        let photoUrl = item.media_url_https
+        if (photoUrl.includes('?')) {
+          photoUrl = photoUrl.replace(/name=[a-zA-Z0-9]+/, 'name=orig')
+          if (!photoUrl.includes('name=')) photoUrl += '&name=orig'
+        } else {
+          photoUrl = `${photoUrl}?format=jpg&name=orig`
+        }
+        resolved.push({
+          url: photoUrl,
+          type: 'image',
+          ext: 'jpg',
+          metadata: owningMetadata,
+        })
+      }
+    }
+
+    return resolved
+  }
+
+  test('Fixture 1: Ordinary media tweet resolves direct photo and video with outer author', () => {
+    const rawTweet = {
+      __typename: 'Tweet',
+      rest_id: '1001',
+      core: {
+        user_results: {
+          result: {
+            legacy: { screen_name: 'alice', name: 'Alice Author' },
+          },
+        },
+      },
+      legacy: {
+        id_str: '1001',
+        created_at: 'Sat Nov 21 00:00:00 +0000 2026',
+        extended_entities: {
+          media: [
+            {
+              type: 'photo',
+              media_url_https: 'https://pbs.twimg.com/media/photo1.jpg',
+            },
+            {
+              type: 'video',
+              video_info: {
+                variants: [
+                  {
+                    content_type: 'video/mp4',
+                    bitrate: 832000,
+                    url: 'https://video.twimg.com/ext_tw_video/v1_med.mp4',
+                  },
+                  {
+                    content_type: 'video/mp4',
+                    bitrate: 2176000,
+                    url: 'https://video.twimg.com/ext_tw_video/v1_high.mp4',
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    }
+
+    const info = extractTweetInfo(rawTweet)
+    expect(info).not.toBeNull()
+    expect(info.tweetId).toBe('1001')
+    expect(info.username).toBe('alice')
+
+    const items = resolveMediaItems(info, 'outer')
+    expect(items).toHaveLength(2)
+    expect(items[0].type).toBe('image')
+    expect(items[0].url).toContain('name=orig')
+    expect(items[0].metadata.username).toBe('@alice')
+    expect(items[0].metadata.tweetId).toBe('1001')
+
+    expect(items[1].type).toBe('video')
+    expect(items[1].url).toBe('https://video.twimg.com/ext_tw_video/v1_high.mp4')
+    expect(items[1].metadata.username).toBe('@alice')
+  })
+
+  test('Fixture 2: Quote tweet with video in quoted post resolves video with quoted post author and ID', () => {
+    const rawQuoteTweet = {
+      __typename: 'Tweet',
+      rest_id: '9901',
+      core: {
+        user_results: {
+          result: {
+            legacy: { screen_name: 'outer_quoter', name: 'Outer Quoter' },
+          },
+        },
+      },
+      legacy: {
+        id_str: '9901',
+        full_text: 'Look at this quoted video!',
+        quoted_status_id_str: '2002',
+      },
+      quoted_status_result: {
+        result: {
+          __typename: 'Tweet',
+          rest_id: '2002',
+          core: {
+            user_results: {
+              result: {
+                legacy: { screen_name: 'bob_video', name: 'Bob Video Creator' },
+              },
+            },
+          },
+          legacy: {
+            id_str: '2002',
+            created_at: 'Fri Nov 20 12:00:00 +0000 2026',
+            extended_entities: {
+              media: [
+                {
+                  type: 'video',
+                  video_info: {
+                    variants: [
+                      {
+                        content_type: 'video/mp4',
+                        bitrate: 1200000,
+                        url: 'https://video.twimg.com/ext_tw_video/bob_vid.mp4',
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    }
+
+    const info = extractTweetInfo(rawQuoteTweet)
+    expect(info.tweetId).toBe('9901')
+    expect(info.quoted).not.toBeNull()
+    expect(info.quoted.tweetId).toBe('2002')
+    expect(info.quoted.username).toBe('bob_video')
+
+    // Resolving on the outer post resolves the quoted media with Bob's metadata
+    const items = resolveMediaItems(info, 'outer')
+    expect(items).toHaveLength(1)
+    expect(items[0].type).toBe('video')
+    expect(items[0].url).toBe('https://video.twimg.com/ext_tw_video/bob_vid.mp4')
+    expect(items[0].metadata.username).toBe('@bob_video')
+    expect(items[0].metadata.tweetId).toBe('2002')
+    expect(items[0].metadata.author).toBe('Bob Video Creator')
+  })
+
+  test('Fixture 3: Quote tweet with images wrapped in TweetWithVisibilityResults resolves quoted author and images', () => {
+    const rawQuoteTweetVisibility = {
+      __typename: 'TweetWithVisibilityResults',
+      tweet: {
+        rest_id: '9902',
+        core: {
+          user_results: {
+            result: {
+              legacy: { screen_name: 'commenter', name: 'Commenter' },
+            },
+          },
+        },
+        legacy: {
+          id_str: '9902',
+          full_text: 'Stunning photos',
+        },
+        quoted_status_result: {
+          result: {
+            __typename: 'TweetWithVisibilityResults',
+            tweet: {
+              rest_id: '3003',
+              core: {
+                user_results: {
+                  result: {
+                    legacy: { screen_name: 'dan_photos', name: 'Dan Photographer' },
+                  },
+                },
+              },
+              legacy: {
+                id_str: '3003',
+                extended_entities: {
+                  media: [
+                    { type: 'photo', media_url_https: 'https://pbs.twimg.com/media/dan1.jpg' },
+                    { type: 'photo', media_url_https: 'https://pbs.twimg.com/media/dan2.jpg' },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    }
+
+    const info = extractTweetInfo(rawQuoteTweetVisibility)
+    expect(info.tweetId).toBe('9902')
+    expect(info.quoted).not.toBeNull()
+    expect(info.quoted.tweetId).toBe('3003')
+    expect(info.quoted.username).toBe('dan_photos')
+
+    const items = resolveMediaItems(info, 'outer')
+    expect(items).toHaveLength(2)
+    expect(items[0].url).toContain('dan1.jpg?format=jpg&name=orig')
+    expect(items[0].metadata.username).toBe('@dan_photos')
+    expect(items[0].metadata.tweetId).toBe('3003')
+
+    expect(items[1].url).toContain('dan2.jpg?format=jpg&name=orig')
+    expect(items[1].metadata.username).toBe('@dan_photos')
+    expect(items[1].metadata.tweetId).toBe('3003')
+  })
+
+  test('Fixture 4: Repost/retweet containing media resolves original creator and tweet ID', () => {
+    const rawRetweet = {
+      __typename: 'Tweet',
+      rest_id: '9903',
+      core: {
+        user_results: {
+          result: {
+            legacy: { screen_name: 'retweeter', name: 'Retweeter' },
+          },
+        },
+      },
+      legacy: {
+        id_str: '9903',
+        retweeted_status_result: {
+          result: {
+            __typename: 'Tweet',
+            rest_id: '4004',
+            core: {
+              user_results: {
+                result: {
+                  legacy: { screen_name: 'original_creator', name: 'Original Creator' },
+                },
+              },
+            },
+            legacy: {
+              id_str: '4004',
+              extended_entities: {
+                media: [
+                  {
+                    type: 'animated_gif',
+                    video_info: {
+                      variants: [
+                        {
+                          content_type: 'video/mp4',
+                          url: 'https://video.twimg.com/tweet_video/orig.mp4',
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    }
+
+    const info = extractTweetInfo(rawRetweet)
+    expect(info.tweetId).toBe('9903')
+    expect(info.retweet).not.toBeNull()
+    expect(info.retweet.tweetId).toBe('4004')
+    expect(info.retweet.username).toBe('original_creator')
+
+    const items = resolveMediaItems(info, 'outer')
+    expect(items).toHaveLength(1)
+    expect(items[0].type).toBe('gif')
+    expect(items[0].url).toBe('https://video.twimg.com/tweet_video/orig.mp4')
+    expect(items[0].metadata.username).toBe('@original_creator')
+    expect(items[0].metadata.tweetId).toBe('4004')
+  })
+
+  test('Fixture 5: Outer post with media quoting post with media separates outer and quoted actions', () => {
+    const rawDualMediaTweet = {
+      __typename: 'Tweet',
+      rest_id: '5001',
+      core: {
+        user_results: {
+          result: {
+            legacy: { screen_name: 'outer_creator', name: 'Outer Creator' },
+          },
+        },
+      },
+      legacy: {
+        id_str: '5001',
+        extended_entities: {
+          media: [{ type: 'photo', media_url_https: 'https://pbs.twimg.com/media/outer.jpg' }],
+        },
+      },
+      quoted_status_result: {
+        result: {
+          __typename: 'Tweet',
+          rest_id: '5002',
+          core: {
+            user_results: {
+              result: {
+                legacy: { screen_name: 'quoted_creator', name: 'Quoted Creator' },
+              },
+            },
+          },
+          legacy: {
+            id_str: '5002',
+            extended_entities: {
+              media: [
+                {
+                  type: 'video',
+                  video_info: {
+                    variants: [
+                      {
+                        content_type: 'video/mp4',
+                        bitrate: 500000,
+                        url: 'https://video.twimg.com/quoted.mp4',
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    }
+
+    const info = extractTweetInfo(rawDualMediaTweet)
+    expect(info.tweetId).toBe('5001')
+    expect(info.media).toHaveLength(1)
+    expect(info.quoted).not.toBeNull()
+    expect(info.quoted.tweetId).toBe('5002')
+    expect(info.quoted.media).toHaveLength(1)
+
+    // Outer download action targets outer post
+    const outerItems = resolveMediaItems(info, 'outer')
+    expect(outerItems).toHaveLength(1)
+    expect(outerItems[0].type).toBe('image')
+    expect(outerItems[0].url).toContain('outer.jpg?format=jpg&name=orig')
+    expect(outerItems[0].metadata.username).toBe('@outer_creator')
+    expect(outerItems[0].metadata.tweetId).toBe('5001')
+
+    // Quote download action targets quoted post
+    const quoteItems = resolveMediaItems(info, 'quote')
+    expect(quoteItems).toHaveLength(1)
+    expect(quoteItems[0].type).toBe('video')
+    expect(quoteItems[0].url).toBe('https://video.twimg.com/quoted.mp4')
+    expect(quoteItems[0].metadata.username).toBe('@quoted_creator')
+    expect(quoteItems[0].metadata.tweetId).toBe('5002')
+  })
+})

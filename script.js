@@ -4658,9 +4658,97 @@ function createLoadingSvg(className) {
 //#endregion
 
 //#region Media download
+/**
+ * @typedef {{
+ *   tweetId: string,
+ *   username: string,
+ *   author: string,
+ *   media: any[] | null,
+ *   createdAt: string | null,
+ *   quoted?: TweetRecord | null,
+ *   retweet?: TweetRecord | null,
+ * }} TweetRecord
+ */
+
 /** @type {Map<string, any[]>} */
 const tweetMediaCache = new Map()
+/** @type {Map<string, TweetRecord>} */
+const tweetRecordMap = new Map()
 const MAX_MEDIA_CACHE_SIZE = 200
+
+function unwrapTweet(obj) {
+  if (!obj || typeof obj !== 'object') return null
+  if (obj.__typename === 'TweetWithVisibilityResults' && obj.tweet) {
+    return unwrapTweet(obj.tweet)
+  }
+  if (obj.tweet && typeof obj.tweet === 'object') {
+    return unwrapTweet(obj.tweet)
+  }
+  if (obj.legacy || obj.rest_id || obj.id_str) {
+    return obj
+  }
+  return null
+}
+
+function extractTweetInfo(tweetObj) {
+  let unwrapped = unwrapTweet(tweetObj)
+  if (!unwrapped) return null
+  let legacy = unwrapped.legacy || unwrapped
+  let tweetId = unwrapped.rest_id || legacy.id_str || unwrapped.id_str || ''
+  if (!tweetId) return null
+
+  let userResult = unwrapped.core?.user_results?.result || unwrapped.core?.user_result?.result
+  let userLegacy = userResult?.legacy || unwrapped.user?.legacy || unwrapped.user || {}
+  let username = userLegacy.screen_name || ''
+  let author = userLegacy.name || username || ''
+
+  let media = legacy.extended_entities?.media || unwrapped.extended_entities?.media || legacy.entities?.media || null
+  let createdAt = legacy.created_at || unwrapped.created_at || null
+
+  let quotedObj = unwrapped.quoted_status_result?.result || legacy.quoted_status_result?.result
+  let quotedRecord = quotedObj ? extractTweetInfo(quotedObj) : null
+
+  let retweetedObj = unwrapped.retweeted_status_result?.result || legacy.retweeted_status_result?.result
+  let retweetRecord = retweetedObj ? extractTweetInfo(retweetedObj) : null
+
+  return {
+    tweetId,
+    username,
+    author,
+    media: Array.isArray(media) ? media : null,
+    createdAt,
+    quoted: quotedRecord,
+    retweet: retweetRecord,
+  }
+}
+
+function recordTweetData(info) {
+  if (!info || !info.tweetId) return
+  if (!tweetRecordMap.has(info.tweetId)) {
+    if (tweetRecordMap.size >= MAX_MEDIA_CACHE_SIZE) {
+      let oldestKey = tweetRecordMap.keys().next().value
+      if (oldestKey) tweetRecordMap.delete(oldestKey)
+    }
+    tweetRecordMap.set(info.tweetId, info)
+  } else {
+    let existing = tweetRecordMap.get(info.tweetId)
+    if (existing) {
+      if (!existing.media && info.media) existing.media = info.media
+      if (!existing.quoted && info.quoted) existing.quoted = info.quoted
+      if (!existing.retweet && info.retweet) existing.retweet = info.retweet
+    }
+  }
+
+  if (info.media && info.media.length > 0) {
+    cacheMedia(info.tweetId, info.media)
+  }
+  if (info.quoted) {
+    recordTweetData(info.quoted)
+  }
+  if (info.retweet) {
+    recordTweetData(info.retweet)
+  }
+}
 
 function extractAndCacheMediaFromResponse(responseText) {
   try {
@@ -4671,22 +4759,31 @@ function extractAndCacheMediaFromResponse(responseText) {
 
 function extractMediaEntities(obj) {
   if (!obj || typeof obj !== 'object') return
+
+  if (obj.tweet_results?.result) {
+    let info = extractTweetInfo(obj.tweet_results.result)
+    if (info) recordTweetData(info)
+  }
+  if (obj.quoted_status_result?.result) {
+    let info = extractTweetInfo(obj.quoted_status_result.result)
+    if (info) recordTweetData(info)
+  }
+  if (obj.retweeted_status_result?.result) {
+    let info = extractTweetInfo(obj.retweeted_status_result.result)
+    if (info) recordTweetData(info)
+  }
+  if (obj.__typename === 'Tweet' || obj.__typename === 'TweetWithVisibilityResults') {
+    let info = extractTweetInfo(obj)
+    if (info) recordTweetData(info)
+  }
+
   if (obj.extended_entities?.media && Array.isArray(obj.extended_entities.media)) {
     let id = obj.id_str || obj.conversation_id_str
     if (id && !tweetMediaCache.has(id)) {
       cacheMedia(id, obj.extended_entities.media)
     }
   }
-  if (obj.tweet_results?.result) {
-    let tweet = obj.tweet_results.result.tweet || obj.tweet_results.result
-    let legacy = tweet?.legacy
-    if (legacy?.extended_entities?.media) {
-      let id = legacy.id_str || tweet?.rest_id
-      if (id && !tweetMediaCache.has(id)) {
-        cacheMedia(id, legacy.extended_entities.media)
-      }
-    }
-  }
+
   if (typeof obj.string_value === 'string' && obj.string_value.includes('media_entities')) {
     try {
       let parsed = JSON.parse(obj.string_value)
@@ -4699,6 +4796,7 @@ function extractMediaEntities(obj) {
       }
     } catch {}
   }
+
   for (let key in obj) {
     if (Object.prototype.hasOwnProperty.call(obj, key)) {
       let val = obj[key]
@@ -4718,19 +4816,115 @@ function cacheMedia(tweetId, mediaList) {
 }
 
 function resolveTweetMedia($tweet) {
+  let isQuoteContainer = Boolean(
+    $tweet?.matches?.(
+      "div[id^='id__'][aria-labelledby^='id__'], div[data-testid='quoteTweet'], div[role='link']:has(time)",
+    ) ||
+      $tweet?.closest?.(
+        "div[id^='id__'][aria-labelledby^='id__'], div[data-testid='quoteTweet'], .cpft_quote_download_action",
+      ),
+  )
+
   let metadata = getTweetMetadata($tweet)
   let tweetId = metadata?.tweetId
   let mediaEntities = null
+  let owningMetadata = metadata ? { ...metadata } : null
 
-  if (tweetId) {
-    mediaEntities = tweetMediaCache.get(tweetId)
-    if (!mediaEntities) {
+  // 1. Target is a quote container
+  if (isQuoteContainer && tweetId) {
+    let record = tweetRecordMap.get(tweetId)
+    mediaEntities = record?.media || tweetMediaCache.get(tweetId)
+    if (!mediaEntities && getTweetInfo) {
       let tweetInfo = getTweetInfo(tweetId)
       mediaEntities = tweetInfo?.extended_entities?.media
     }
+    if (record) {
+      owningMetadata = {
+        ...metadata,
+        username: record.username ? `@${record.username}` : metadata?.username,
+        author: record.author || metadata?.author,
+        tweetId: record.tweetId || metadata?.tweetId,
+        tweetTimestamp: record.createdAt ? new Date(record.createdAt) : metadata?.tweetTimestamp,
+      }
+    }
+  } else if (tweetId) {
+    let record = tweetRecordMap.get(tweetId)
+
+    // Direct media on outer tweet
+    if (record?.media && record.media.length > 0) {
+      mediaEntities = record.media
+      owningMetadata = {
+        ...metadata,
+        username: record.username ? `@${record.username}` : metadata?.username,
+        author: record.author || metadata?.author,
+        tweetId: record.tweetId || metadata?.tweetId,
+        tweetTimestamp: record.createdAt ? new Date(record.createdAt) : metadata?.tweetTimestamp,
+      }
+    } else {
+      mediaEntities = tweetMediaCache.get(tweetId)
+      if (!mediaEntities && getTweetInfo) {
+        let tweetInfo = getTweetInfo(tweetId)
+        mediaEntities = tweetInfo?.extended_entities?.media
+      }
+    }
+
+    // Outer tweet has no direct media: check retweet
+    if ((!mediaEntities || mediaEntities.length === 0) && record?.retweet) {
+      let ret = record.retweet
+      if (ret.media && ret.media.length > 0) {
+        mediaEntities = ret.media
+        owningMetadata = {
+          ...metadata,
+          username: ret.username ? `@${ret.username}` : metadata?.username,
+          author: ret.author || metadata?.author,
+          tweetId: ret.tweetId || metadata?.tweetId,
+          tweetTimestamp: ret.createdAt ? new Date(ret.createdAt) : metadata?.tweetTimestamp,
+        }
+      }
+    }
+
+    // Outer tweet has no direct media: check quoted tweet
+    if (!mediaEntities || mediaEntities.length === 0) {
+      if (record?.quoted?.media && record.quoted.media.length > 0) {
+        let q = record.quoted
+        mediaEntities = q.media
+        owningMetadata = {
+          ...metadata,
+          username: q.username ? `@${q.username}` : metadata?.username,
+          author: q.author || metadata?.author,
+          tweetId: q.tweetId || metadata?.tweetId,
+          tweetTimestamp: q.createdAt ? new Date(q.createdAt) : metadata?.tweetTimestamp,
+        }
+      } else {
+        // DOM fallback for quote card inside outer tweet
+        let quoteCard = $tweet?.querySelector?.(
+          "div[id^='id__'][aria-labelledby^='id__'], div[data-testid='quoteTweet'], div[role='link']:has(time)",
+        )
+        if (quoteCard) {
+          let qMeta = getTweetMetadata(quoteCard)
+          if (qMeta?.tweetId) {
+            let qRecord = tweetRecordMap.get(qMeta.tweetId)
+            let qMedia =
+              qRecord?.media ||
+              tweetMediaCache.get(qMeta.tweetId) ||
+              (getTweetInfo ? getTweetInfo(qMeta.tweetId)?.extended_entities?.media : null)
+            if (qMedia && qMedia.length > 0) {
+              mediaEntities = qMedia
+              owningMetadata = {
+                ...qMeta,
+                username: qRecord?.username ? `@${qRecord.username}` : qMeta.username,
+                author: qRecord?.author || qMeta.author,
+                tweetId: qRecord?.tweetId || qMeta.tweetId,
+                tweetTimestamp: qRecord?.createdAt ? new Date(qRecord.createdAt) : qMeta.tweetTimestamp,
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
-  /** @type {Array<{url: string, type: 'image' | 'video' | 'gif', ext: string}>} */
+  /** @type {Array<{url: string, type: 'image' | 'video' | 'gif', ext: string, metadata?: any}>} */
   let resolved = []
 
   if (mediaEntities && Array.isArray(mediaEntities) && mediaEntities.length > 0) {
@@ -4750,6 +4944,7 @@ function resolveTweetMedia($tweet) {
               url: mp4Variants[0].url,
               type: item.type === 'animated_gif' ? 'gif' : 'video',
               ext: 'mp4',
+              metadata: owningMetadata,
             })
             continue
           }
@@ -4770,6 +4965,7 @@ function resolveTweetMedia($tweet) {
           url: photoUrl,
           type: 'image',
           ext,
+          metadata: owningMetadata,
         })
       }
     }
@@ -4807,6 +5003,7 @@ function resolveTweetMedia($tweet) {
         url: origUrl,
         type: 'image',
         ext,
+        metadata: owningMetadata,
       })
     }
   }
@@ -4823,6 +5020,7 @@ function resolveTweetMedia($tweet) {
         url: $video.src,
         type: 'video',
         ext: 'mp4',
+        metadata: owningMetadata,
       })
     }
   }
@@ -5045,8 +5243,12 @@ function addDownloadButton($tweetOrContainer) {
       let downloadTimestamp = new Date()
       for (let i = 0; i < mediaItems.length; i++) {
         let item = mediaItems[i]
-        let itemMetadata = {
+        let effectiveMetadata = {
           ...metadata,
+          ...(item.metadata || {}),
+        }
+        let itemMetadata = {
+          ...effectiveMetadata,
           type: item.type,
           downloadTimestamp,
         }
@@ -5063,8 +5265,8 @@ function addDownloadButton($tweetOrContainer) {
               url: item.url,
               filename,
               subfolder: settings.downloadSubfolder || '',
-              tweetId: metadata?.tweetId,
-              username: metadata?.username,
+              tweetId: effectiveMetadata.tweetId || metadata?.tweetId,
+              username: effectiveMetadata.username || metadata?.username,
             },
           }),
         )
@@ -5095,6 +5297,134 @@ function addDownloadButton($tweetOrContainer) {
   } else {
     $btnContainer.classList.add('cpft_download_left')
     $actionBar.insertBefore($btnContainer, $actionBar.firstChild)
+  }
+
+  // Also check for embedded quote cards to add a quote download button
+  let quoteCards = getNestedQuoteContainers($tweetOrContainer)
+  if (quoteCards.length === 0) {
+    let singleQuote = $tweetOrContainer.querySelector?.(
+      "div[id^='id__'][aria-labelledby^='id__'], div[data-testid='quoteTweet'], div[role='link']:has(time)",
+    )
+    if (singleQuote) quoteCards = [singleQuote]
+  }
+  for (let $qc of quoteCards) {
+    let qMeta = getTweetMetadata($qc)
+    let hasQuoteMedia = Boolean(
+      $qc.querySelector?.(
+        'video, [data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], img[src*="pbs.twimg.com/media/"]',
+      ) ||
+        (qMeta?.tweetId &&
+          (tweetRecordMap.get(qMeta.tweetId)?.media || tweetMediaCache.get(qMeta.tweetId))),
+    )
+    if (hasQuoteMedia) {
+      addQuoteDownloadButton($qc)
+    }
+  }
+}
+
+function addQuoteDownloadButton($quoteCard) {
+  if (!enabled || !settings?.downloadMedia || !$quoteCard) return
+  if ($quoteCard.querySelector?.('.cpft_quote_download_action')) return
+
+  let $quoteAction = document.createElement('div')
+  $quoteAction.className = 'cpft_quote_download_action'
+
+  let $btn = document.createElement('button')
+  $btn.type = 'button'
+  $btn.setAttribute('role', 'button')
+  $btn.setAttribute('aria-label', 'Download quoted media')
+  $btn.setAttribute('title', 'Download quoted media')
+  $btn.className = 'cpft_download_button cpft_quote_download_button'
+
+  let $iconWrapper = document.createElement('div')
+  $iconWrapper.className = 'cpft_download_icon_wrapper'
+  $iconWrapper.appendChild(createSvgIcon(Svgs.DOWNLOAD_PATH, 'cpft_download_icon'))
+  $iconWrapper.appendChild(createLoadingSvg('cpft_loading_icon'))
+  $iconWrapper.appendChild(createSvgIcon(Svgs.SUCCESS_PATH, 'cpft_success_icon'))
+  $btn.appendChild($iconWrapper)
+
+  $btn.addEventListener('click', async (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+
+    if (!enabled || !settings?.downloadMedia) return
+    if ($btn.disabled) return
+    $btn.disabled = true
+    $btn.classList.add('cpft_loading')
+
+    try {
+      let mediaItems = resolveTweetMedia($quoteCard)
+      if (!mediaItems || mediaItems.length === 0) {
+        log('No downloadable media resolved for quoted tweet')
+        $btn.classList.remove('cpft_loading')
+        $btn.classList.add('cpft_error')
+        $btn.setAttribute('title', 'Media not available')
+        setTimeout(() => {
+          $btn.classList.remove('cpft_error')
+          $btn.setAttribute('title', 'Download quoted media')
+          $btn.disabled = false
+        }, 2000)
+        return
+      }
+
+      let metadata = getTweetMetadata($quoteCard)
+      let downloadTimestamp = new Date()
+      for (let i = 0; i < mediaItems.length; i++) {
+        let item = mediaItems[i]
+        let effectiveMetadata = {
+          ...metadata,
+          ...(item.metadata || {}),
+        }
+        let itemMetadata = {
+          ...effectiveMetadata,
+          type: item.type,
+          downloadTimestamp,
+        }
+        let filename = generateMediaFilename(
+          itemMetadata,
+          i,
+          mediaItems.length,
+          item.ext,
+          settings.downloadFilenameFormat,
+        )
+        document.dispatchEvent(
+          new CustomEvent('cpftDownloadMedia', {
+            detail: {
+              url: item.url,
+              filename,
+              subfolder: settings.downloadSubfolder || '',
+              tweetId: effectiveMetadata.tweetId || metadata?.tweetId,
+              username: effectiveMetadata.username || metadata?.username,
+            },
+          }),
+        )
+      }
+
+      $btn.classList.remove('cpft_loading')
+      $btn.classList.add('cpft_success')
+      setTimeout(() => {
+        $btn.classList.remove('cpft_success')
+        $btn.disabled = false
+      }, 2500)
+    } catch (err) {
+      error('Quote download error:', err)
+      $btn.classList.remove('cpft_loading')
+      $btn.classList.add('cpft_error')
+      setTimeout(() => {
+        $btn.classList.remove('cpft_error')
+        $btn.disabled = false
+      }, 2000)
+    }
+  })
+
+  $quoteAction.appendChild($btn)
+
+  let $userName = $quoteCard.querySelector?.('[data-testid="User-Name"]')
+  if ($userName) {
+    let $parentRow = $userName.parentElement || $userName
+    $parentRow.appendChild($quoteAction)
+  } else {
+    $quoteCard.insertBefore($quoteAction, $quoteCard.firstChild)
   }
 }
 
@@ -9269,35 +9599,83 @@ function setupCollapsibleSearch() {
   if (collapsibleSearchInitialized) return
   collapsibleSearchInitialized = true
 
+  // Escape key handler: dismisses any expanded search overlay
+  document.addEventListener('keydown', (e) => {
+    if (!desktop || !settings?.collapsibleSearch || isOnSearchPage()) return
+    if (e.key === 'Escape') {
+      let $expandedForms = document.querySelectorAll('form[role="search"].SearchExpanded')
+      if ($expandedForms.length > 0) {
+        $expandedForms.forEach(($form) => {
+          $form.classList.remove('SearchExpanded')
+          let $input = /** @type {HTMLElement | null} */ (
+            $form.querySelector('input[role="combobox"], input[data-slot="xds-combobox-input"], input')
+          )
+          if ($input && document.activeElement === $input) {
+            $input.blur()
+          }
+        })
+      }
+    }
+  })
+
+  // Focus in handler: expands search on focus
   document.addEventListener('focusin', (e) => {
-    if (!desktop || !settings.collapsibleSearch || isOnSearchPage()) return
+    if (!desktop || !settings?.collapsibleSearch || isOnSearchPage()) return
     let $target = /** @type {HTMLElement} */ (e.target)
-    let $form = $target?.closest('form[role="search"]')
+    let $form = $target?.closest?.('form[role="search"]')
     if ($form) {
       $form.classList.add('SearchExpanded')
     }
   })
 
+  // Focus out handler: collapses search when focus leaves the form
   document.addEventListener('focusout', (e) => {
-    if (!desktop || !settings.collapsibleSearch || isOnSearchPage()) return
+    if (!desktop || !settings?.collapsibleSearch || isOnSearchPage()) return
     let $related = /** @type {HTMLElement} */ (e.relatedTarget)
-    let $form = /** @type {HTMLElement} */ (e.target)?.closest('form[role="search"]')
-    if ($form && (!$related || !$related.closest('form[role="search"]'))) {
+    let $form = /** @type {HTMLElement} */ (e.target)?.closest?.('form[role="search"]')
+    if ($form && (!$related || !$related.closest?.('form[role="search"]'))) {
       $form.classList.remove('SearchExpanded')
     }
   })
 
+  // Click handler: toggle expand on button click, expand input, and collapse on click outside
   document.addEventListener('click', (e) => {
-    if (!desktop || !settings.collapsibleSearch || isOnSearchPage()) return
+    if (!desktop || !settings?.collapsibleSearch || isOnSearchPage()) return
     let $target = /** @type {HTMLElement} */ (e.target)
-    let $form = $target?.closest('form[role="search"]')
+    let $form = $target?.closest?.('form[role="search"]')
+
     if ($form) {
-      if ($target.closest('button, [role="button"], [role="option"], [role="listbox"], a')) {
+      if ($target.closest?.('button[aria-label*="Clear" i], [role="option"], [role="listbox"], a')) {
         return
       }
-      let $input = $form.querySelector('input[role="combobox"]')
-      if ($input && document.activeElement !== $input) {
-        /** @type {HTMLElement} */ ($input).focus()
+      let $input = /** @type {HTMLElement | null} */ (
+        $form.querySelector('input[role="combobox"], input[data-slot="xds-combobox-input"], input')
+      )
+      if ($form.classList.contains('SearchExpanded')) {
+        // Toggle collapse if clicking the search icon / button edge while already expanded
+        let isInputClick = $target === $input || Boolean($target.closest?.('input'))
+        let isDropdownClick = Boolean($target.closest?.('[role="listbox"], [data-slot="xds-menu-content"]'))
+        if (!isInputClick && !isDropdownClick) {
+          $form.classList.remove('SearchExpanded')
+          $input?.blur()
+        }
+      } else {
+        $form.classList.add('SearchExpanded')
+        if ($input && document.activeElement !== $input) {
+          $input.focus()
+        }
+      }
+    } else {
+      // Click outside: collapse any expanded search forms
+      let $expandedForms = document.querySelectorAll('form[role="search"].SearchExpanded')
+      if ($expandedForms.length > 0) {
+        $expandedForms.forEach(($f) => {
+          $f.classList.remove('SearchExpanded')
+          let $input = /** @type {HTMLElement | null} */ ($f.querySelector('input'))
+          if ($input && document.activeElement === $input) {
+            $input.blur()
+          }
+        })
       }
     }
   })
@@ -10644,10 +11022,11 @@ const configureCss = (() => {
           )
         }
       }
-      let shouldReclaimSidebar = isFullWidthTimeline()
+      let isFullWidth = isFullWidthTimeline()
+      let shouldReclaimSidebar = isFullWidth || Boolean(settings.collapsibleSearch)
       let alignment = settings.timelineAlignment || 'default'
 
-      if (shouldReclaimSidebar) {
+      if (isFullWidth) {
         let navWidth = (settings.showLabels === "always") ? "275px" : "68px"
 
         // Dock navigation rail firmly to the left edge
@@ -10922,7 +11301,7 @@ const configureCss = (() => {
           body:not(.Search) main[role="main"] > div > div {
             overflow: visible !important;
           }
-          body:not(.Search) ${Selectors.SIDEBAR} {
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) {
             visibility: hidden !important;
             width: 0 !important;
             min-width: 0 !important;
@@ -10937,13 +11316,13 @@ const configureCss = (() => {
             z-index: 99 !important;
             overflow: visible !important;
           }
-          body:not(.Search) ${Selectors.SIDEBAR} > div {
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) > div {
             overflow: visible !important;
           }
         }
         /* Top-level overlay search bar behavior */
         @media only screen and (min-width: 988px) {
-          body:not(.Search) ${Selectors.SIDEBAR} form[role="search"] {
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"] {
             visibility: visible !important;
             position: fixed !important;
             top: 12px !important;
@@ -10952,33 +11331,103 @@ const configureCss = (() => {
             z-index: 9999 !important;
           }
           ${settings.collapsibleSearch ? `
-          body:not(.Search) ${Selectors.SIDEBAR} form[role="search"] input[role="combobox"] {
-            width: 140px !important;
-            transition: width 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded) {
+            width: 40px !important;
+            height: 40px !important;
+            min-width: 40px !important;
+            min-height: 40px !important;
+            max-width: 40px !important;
+            max-height: 40px !important;
+            border-radius: 9999px !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            overflow: hidden !important;
+            cursor: pointer !important;
+            border: 1px solid rgba(128, 128, 128, 0.3) !important;
+            background-color: var(--cpft-btn-bg, rgba(239, 243, 244, 0.1)) !important;
+            transition: width 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.2s, border-color 0.2s, transform 0.15s !important;
+            box-sizing: border-box !important;
           }
-          body:not(.Search) ${Selectors.SIDEBAR} form[role="search"]:is(:focus-within, .SearchExpanded) {
-            width: 350px !important;
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded):hover {
+            background-color: var(--cpft-hover-bg, rgba(239, 243, 244, 0.2)) !important;
+            border-color: rgba(29, 155, 240, 0.6) !important;
+            transform: scale(1.05) !important;
+          }
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded) input {
+            width: 0 !important;
+            min-width: 0 !important;
+            max-width: 0 !important;
+            height: 0 !important;
+            opacity: 0 !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            border: none !important;
+            pointer-events: none !important;
+          }
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded) svg {
+            margin: auto !important;
+            width: 18px !important;
+            height: 18px !important;
+            min-width: 18px !important;
+            min-height: 18px !important;
+            fill: currentColor !important;
+            pointer-events: none !important;
+          }
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded) :is([role="listbox"], div[style*="left: -12px"], div[style*="left: -8px"], [data-slot="xds-menu-content"]) {
+            display: none !important;
+          }
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) {
+            width: 360px !important;
             max-width: calc(100vw - 32px) !important;
-            backdrop-filter: blur(12px) !important;
+            height: 42px !important;
+            border-radius: 9999px !important;
+            display: flex !important;
+            align-items: center !important;
+            padding: 0 14px !important;
+            overflow: visible !important;
+            z-index: 99999 !important;
+            background-color: var(--cpft-background, #000) !important;
+            backdrop-filter: blur(16px) !important;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45) !important;
+            border: 1px solid rgb(29, 155, 240) !important;
+            cursor: default !important;
+            box-sizing: border-box !important;
           }
-          body:not(.Search) ${Selectors.SIDEBAR} form[role="search"]:is(:focus-within, .SearchExpanded) input[role="combobox"] {
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) input {
             width: 100% !important;
+            opacity: 1 !important;
+            pointer-events: auto !important;
+            padding-left: 8px !important;
+            transition: opacity 0.15s ease-in !important;
+          }
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) :is([role="listbox"], div[style*="left: -12px"], div[style*="left: -8px"]) {
+            position: absolute !important;
+            top: 48px !important;
+            right: 0 !important;
+            left: unset !important;
+            width: 360px !important;
+            max-width: calc(100vw - 32px) !important;
+            z-index: 100000 !important;
           }
           ` : `
-          body:not(.Search) ${Selectors.SIDEBAR} form[role="search"] input[role="combobox"] {
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"] input[role="combobox"] {
             width: 300px !important;
             max-width: calc(100vw - 32px) !important;
           }
           `}
-          body:not(.Search) ${Selectors.SIDEBAR} div[style*="left: -12px"],
-          body:not(.Search) ${Selectors.SIDEBAR} div[style*="left: -8px"] {
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) div[style*="left: -12px"],
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) div[style*="left: -8px"] {
             left: unset !important;
             right: 0 !important;
             width: 350px !important;
             max-width: calc(100vw - 32px) !important;
           }
+          ${!settings.collapsibleSearch && isFullWidth ? `
           /* Hide floating search capsule on profile pages in full-width mode when not active */
-          body.Profile:not(.Search) ${Selectors.SIDEBAR} form[role="search"]:not(:focus-within, .SearchExpanded) {
+          body.Profile:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:not(:focus-within, .SearchExpanded) {
             visibility: hidden !important;
             opacity: 0 !important;
             pointer-events: none !important;
@@ -10987,7 +11436,7 @@ const configureCss = (() => {
             overflow: hidden !important;
           }
           /* Expanded search flyout on profile pages in full-width mode */
-          body.Profile:not(.Search) ${Selectors.SIDEBAR} form[role="search"]:is(:focus-within, .SearchExpanded) {
+          body.Profile:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) {
             visibility: visible !important;
             opacity: 1 !important;
             pointer-events: auto !important;
@@ -10995,6 +11444,39 @@ const configureCss = (() => {
             max-width: calc(100vw - 32px) !important;
             height: auto !important;
             backdrop-filter: blur(12px) !important;
+          }
+          ` : ''}
+        }
+        `)
+      }
+
+      if (settings.collapsibleSearch) {
+        cssRules.push(`
+        /* Eliminate right-side vertical space footprint */
+        @media only screen and (min-width: 988px) {
+          body:not(.Search) :is(main + aside, ${Selectors.SIDEBAR}) {
+            height: 0 !important;
+            min-height: 0 !important;
+            max-height: 0 !important;
+            border: none !important;
+            overflow: visible !important;
+          }
+          body:not(.Search) :is(main + aside, ${Selectors.SIDEBAR}) > div {
+            height: 0 !important;
+            min-height: 0 !important;
+            max-height: 0 !important;
+            overflow: visible !important;
+          }
+          body:is(.Profile, .History):not(.Search) :is(main + aside, ${Selectors.SIDEBAR}) {
+            width: 0 !important;
+            min-width: 0 !important;
+            max-width: 0 !important;
+            flex-basis: 0 !important;
+            flex-grow: 0 !important;
+            flex-shrink: 0 !important;
+          }
+          body:is(.Profile, .History):not(.Search) div:has(> main) {
+            grid-template-columns: minmax(0, 1fr) !important;
           }
         }
         `)
@@ -12814,15 +13296,52 @@ const configureThemeCss = (() => {
         fill: currentColor !important;
       }
       .cpft_download_action {
-        display: flex;
+        display: inline-flex;
         align-items: center;
-        flex: 1 1 0;
+        justify-content: center;
+        flex: 0 0 auto;
+        width: auto;
+        max-width: fit-content;
+        box-sizing: border-box;
       }
       .cpft_download_action.cpft_download_left {
         order: -1;
+        margin-inline-end: 4px;
       }
       .cpft_download_action.cpft_download_right {
         order: 99;
+        margin-inline-start: 4px;
+      }
+      .cpft_quote_download_action {
+        display: inline-flex;
+        align-items: center;
+        margin-inline-start: auto;
+        margin-inline-end: 4px;
+        flex-shrink: 0;
+        z-index: 5;
+      }
+      .cpft_quote_download_button {
+        width: 28px !important;
+        height: 28px !important;
+        min-width: 28px !important;
+        min-height: 28px !important;
+        border-radius: 9999px;
+        color: var(--cpft-text-secondary);
+        background: rgba(0, 0, 0, 0.4);
+        backdrop-filter: blur(4px);
+        transition: background-color 0.2s, color 0.2s;
+      }
+      .cpft_quote_download_button:hover {
+        color: rgb(29, 155, 240);
+        background: rgba(29, 155, 240, 0.25);
+      }
+      .cpft_quote_download_button .cpft_download_icon_wrapper {
+        width: 28px !important;
+        height: 28px !important;
+      }
+      .cpft_quote_download_button .cpft_download_icon_wrapper svg {
+        width: 15px !important;
+        height: 15px !important;
       }
       .cpft_download_button {
         display: flex;
@@ -14365,6 +14884,14 @@ function onTitleChange(title) {
   currentPage = newPage
   currentNotificationCount = notificationCount
   lastUrlPath = route.urlPath
+
+  document.querySelectorAll('form[role="search"].SearchExpanded').forEach((form) => {
+    form.classList.remove('SearchExpanded')
+    let input = form.querySelector('input')
+    if (input && document.activeElement === input) {
+      /** @type {HTMLElement} */ (input).blur()
+    }
+  })
 
   if (route.pagePath == PagePaths.HOME) {
     lastHomeTimelineTitle = currentPage
@@ -15988,8 +16515,9 @@ function onDisabled() {
   // adding a hidden attribute won't hide them by default.
   document.querySelector('#cpftSeparatedTweetsTab')?.remove()
   document.querySelectorAll('.cpft_menu_item').forEach(el => el.remove())
-  document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+  document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
   document.querySelectorAll('.cpft_universal_search_action').forEach(el => el.remove())
+  document.querySelectorAll('form[role="search"].SearchExpanded').forEach(el => el.classList.remove('SearchExpanded'))
   document.querySelectorAll('.cpft-nav-label-container, .cpft-tweet-label, .cpft-account-label-container').forEach(el => el.remove())
   document.querySelectorAll('[data-cpft-menu-item="open-video-in-new-tab"]').forEach(el => el.remove())
   teardownAutoExpandCaptions()
@@ -16075,7 +16603,7 @@ function onSettingsChanged(changedSettings = new Set()) {
 
   if (changedSettings.has('downloadMedia')) {
     if (!settings.downloadMedia) {
-      document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+      document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
     } else {
       document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
         addDownloadButton($tw)
@@ -16085,7 +16613,7 @@ function onSettingsChanged(changedSettings = new Set()) {
     }
   }
   if (changedSettings.has('downloadIconPosition')) {
-    document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+    document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
     if (settings.downloadMedia) {
       document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
         addDownloadButton($tw)
@@ -16539,6 +17067,14 @@ function onTitleChange(title, {force = false, native = false} = {}) {
   currentPagePath = path
   lastUrlPath = path
   currentPageUrl = url
+
+  document.querySelectorAll('form[role="search"].SearchExpanded').forEach((form) => {
+    form.classList.remove('SearchExpanded')
+    let input = form.querySelector('input')
+    if (input && document.activeElement === input) {
+      /** @type {HTMLElement} */ (input).blur()
+    }
+  })
   processCurrentPage()
 }
 
@@ -17869,15 +18405,52 @@ const configureCss = (() => {
         fill: currentColor !important;
       }
       .cpft_download_action {
-        display: flex;
+        display: inline-flex;
         align-items: center;
-        flex: 1 1 0;
+        justify-content: center;
+        flex: 0 0 auto;
+        width: auto;
+        max-width: fit-content;
+        box-sizing: border-box;
       }
       .cpft_download_action.cpft_download_left {
         order: -1;
+        margin-inline-end: 4px;
       }
       .cpft_download_action.cpft_download_right {
         order: 99;
+        margin-inline-start: 4px;
+      }
+      .cpft_quote_download_action {
+        display: inline-flex;
+        align-items: center;
+        margin-inline-start: auto;
+        margin-inline-end: 4px;
+        flex-shrink: 0;
+        z-index: 5;
+      }
+      .cpft_quote_download_button {
+        width: 28px !important;
+        height: 28px !important;
+        min-width: 28px !important;
+        min-height: 28px !important;
+        border-radius: 9999px;
+        color: var(--cpft-text-secondary);
+        background: rgba(0, 0, 0, 0.4);
+        backdrop-filter: blur(4px);
+        transition: background-color 0.2s, color 0.2s;
+      }
+      .cpft_quote_download_button:hover {
+        color: rgb(29, 155, 240);
+        background: rgba(29, 155, 240, 0.25);
+      }
+      .cpft_quote_download_button .cpft_download_icon_wrapper {
+        width: 28px !important;
+        height: 28px !important;
+      }
+      .cpft_quote_download_button .cpft_download_icon_wrapper svg {
+        width: 15px !important;
+        height: 15px !important;
       }
       .cpft_download_button {
         display: flex;
@@ -18029,7 +18602,24 @@ const configureCss = (() => {
           grid-template-columns: minmax(0, 1fr) !important;
         }
       `)
-      hideCssSelectors.push(`${main} + aside`)
+      if (!settings.collapsibleSearch) {
+        hideCssSelectors.push(`${main} + aside`)
+      } else {
+        cssRules.push(`
+          ${main} + aside {
+            width: 0 !important;
+            min-width: 0 !important;
+            max-width: 0 !important;
+            height: 0 !important;
+            min-height: 0 !important;
+            max-height: 0 !important;
+            overflow: visible !important;
+            border: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+          }
+        `)
+      }
       if (!settings.fullWidthMedia) {
         // Portrait media can be narrower than the normal tweet content width
         cssRules.push(`
@@ -20016,8 +20606,9 @@ function onDebugChanged() {
 }
 
 function onDisabled() {
-  document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+  document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
   document.querySelectorAll('.cpft_universal_search_action').forEach(el => el.remove())
+  document.querySelectorAll('form[role="search"].SearchExpanded').forEach(el => el.classList.remove('SearchExpanded'))
   document.querySelectorAll('.cpft-nav-label-container, .cpft-tweet-label, .cpft-account-label-container').forEach(el => el.remove())
   document.querySelectorAll('[data-cpft-menu-item="open-video-in-new-tab"]').forEach(el => el.remove())
   teardownAutoExpandCaptions()
@@ -20070,7 +20661,7 @@ function onSettingsChanged(changedSettings = new Set()) {
   }
   if (changedSettings.has('downloadMedia')) {
     if (!settings.downloadMedia) {
-      document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+      document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
     } else {
       document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
         addDownloadButton($tw)
@@ -20078,7 +20669,7 @@ function onSettingsChanged(changedSettings = new Set()) {
     }
   }
   if (changedSettings.has('downloadIconPosition')) {
-    document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+    document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
     if (settings.downloadMedia) {
       document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
         addDownloadButton($tw)

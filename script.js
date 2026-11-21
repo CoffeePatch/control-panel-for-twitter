@@ -11023,7 +11023,7 @@ const configureCss = (() => {
         }
       }
       let isFullWidth = isFullWidthTimeline()
-      let shouldReclaimSidebar = isFullWidth
+      let shouldReclaimSidebar = isFullWidth || Boolean(settings.collapsibleSearch)
       let alignment = settings.timelineAlignment || 'default'
       let navWidth = (settings.showLabels === "always") ? "275px" : "68px"
 
@@ -11142,7 +11142,10 @@ const configureCss = (() => {
             margin-right: auto !important;
           `
         } else if (alignment === 'right') {
-          timelineMarginRule = `
+          timelineMarginRule = shouldReclaimSidebar ? `
+            margin-left: auto !important;
+            margin-right: 16px !important;
+          ` : `
             margin-left: auto !important;
             margin-right: 24px !important;
           `
@@ -11155,6 +11158,7 @@ const configureCss = (() => {
 
         cssRules.push(`
         @media only screen and (min-width: 988px) {
+          ${!shouldReclaimSidebar ? `
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) {
             width: 350px !important;
             min-width: 350px !important;
@@ -11165,6 +11169,7 @@ const configureCss = (() => {
             margin-right: 16px !important;
             display: flex !important;
           }
+          ` : ''}
           body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
             width: ${timelineWidthPx}px !important;
             max-width: ${timelineWidthPx}px !important;
@@ -18601,44 +18606,101 @@ const configureCss = (() => {
     }
 
     let fullWidthPages = ':is(.HomeTimeline, .List, .Community, .Profile, .History, .Tweet, .Notifications)'
-    if (desktop && isFullWidthTimeline()) {
+    if (desktop) {
       let main = `body${fullWidthPages} main`
       let grid = `body${fullWidthPages} div:has(> main)`
-      // Timelines and their loading skeletons share this width token
-      cssRules.push(`
-        ${main} {
-          --x-timeline-max-width: none !important;
-          max-width: none !important;
-        }
-        ${grid} {
-          grid-template-columns: minmax(0, 1fr) !important;
-        }
-      `)
-      if (!settings.collapsibleSearch) {
-        hideCssSelectors.push(`${main} + aside`)
-      } else {
+      let isFullWidth = isFullWidthTimeline()
+      let shouldReclaimSidebar = isFullWidth || Boolean(settings.collapsibleSearch)
+      let alignment = settings.timelineAlignment || 'default'
+
+      if (shouldReclaimSidebar) {
         cssRules.push(`
-          ${main} + aside {
-            width: 0 !important;
-            min-width: 0 !important;
-            max-width: 0 !important;
-            height: 0 !important;
-            min-height: 0 !important;
-            max-height: 0 !important;
-            overflow: visible !important;
-            border: none !important;
-            padding: 0 !important;
-            margin: 0 !important;
+          ${grid} {
+            grid-template-columns: minmax(0, 1fr) !important;
           }
         `)
+        if (!settings.collapsibleSearch) {
+          hideCssSelectors.push(`${main} + aside`)
+        } else {
+          cssRules.push(`
+            ${main} + aside {
+              width: 0 !important;
+              min-width: 0 !important;
+              max-width: 0 !important;
+              height: 0 !important;
+              min-height: 0 !important;
+              max-height: 0 !important;
+              overflow: visible !important;
+              border: none !important;
+              padding: 0 !important;
+              margin: 0 !important;
+            }
+          `)
+        }
       }
-      if (!settings.fullWidthMedia) {
-        // Portrait media can be narrower than the normal tweet content width
+
+      if (isFullWidth) {
+        // Timelines and their loading skeletons share this width token
         cssRules.push(`
-          ${main} :is([data-navigation-stop], [data-cpft-focused-tweet]) > article [class~="empty:hidden"]:has([style*="aspect-ratio:"], [data-slot="embedded-tweet-frame"], a[href^="https://t.co/"]) {
-            max-width: 520px;
+          ${main} {
+            --x-timeline-max-width: none !important;
+            max-width: none !important;
+            width: 100% !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
           }
         `)
+        if (!settings.fullWidthMedia) {
+          // Portrait media can be narrower than the normal tweet content width
+          cssRules.push(`
+            ${main} :is([data-navigation-stop], [data-cpft-focused-tweet]) > article [class~="empty:hidden"]:has([style*="aspect-ratio:"], [data-slot="embedded-tweet-frame"], a[href^="https://t.co/"]) {
+              max-width: 520px;
+            }
+          `)
+        }
+      } else {
+        let isDefaultWidth = !settings.timelineWidth || settings.timelineWidth === 'default'
+        let timelineWidthPx = 600
+        if (!isDefaultWidth) {
+          let w = parseInt(settings.timelineWidth, 10)
+          if (!isNaN(w) && w >= 600 && w <= 900) {
+            timelineWidthPx = w
+          }
+        }
+
+        let timelineMarginRule = ''
+        if (alignment === 'left') {
+          timelineMarginRule = `
+            margin-left: 0 !important;
+            margin-right: auto !important;
+          `
+        } else if (alignment === 'right') {
+          timelineMarginRule = shouldReclaimSidebar ? `
+            margin-left: auto !important;
+            margin-right: 16px !important;
+          ` : `
+            margin-left: auto !important;
+            margin-right: 24px !important;
+          `
+        } else {
+          timelineMarginRule = `
+            margin-left: auto !important;
+            margin-right: auto !important;
+          `
+        }
+
+        if (!isDefaultWidth || alignment !== 'default' || shouldReclaimSidebar) {
+          cssRules.push(`
+            ${main} {
+              ${!isDefaultWidth ? `
+                --x-timeline-max-width: ${timelineWidthPx}px !important;
+                max-width: ${timelineWidthPx}px !important;
+                width: ${timelineWidthPx}px !important;
+              ` : ''}
+              ${timelineMarginRule}
+            }
+          `)
+        }
       }
     }
 

@@ -1063,7 +1063,7 @@ describe('Timeline width layout decoupling and collapsible search CSS rules', ()
     const isFullWidth =
       settings.timelineWidth === 'full' ||
       (settings.timelineWidth === 'default' && Boolean(settings.fullWidthContent))
-    const shouldReclaimSidebar = isFullWidth
+    const shouldReclaimSidebar = isFullWidth || Boolean(settings.collapsibleSearch)
     const isDefaultWidth = !settings.timelineWidth || settings.timelineWidth === 'default'
 
     const rules = []
@@ -1101,24 +1101,32 @@ describe('Timeline width layout decoupling and collapsible search CSS rules', ()
     expect(res.rules).toEqual([])
   })
 
-  test('default timeline width with collapsibleSearch=true does NOT reclaim sidebar and uses sidebar collapsible search', () => {
+  test('default timeline width with collapsibleSearch=true reclaims sidebar and activates floating collapsible search', () => {
     const res = evaluateLayoutAndSearchRules({ timelineWidth: 'default', collapsibleSearch: true })
     expect(res.isFullWidth).toBe(false)
-    expect(res.shouldReclaimSidebar).toBe(false)
+    expect(res.shouldReclaimSidebar).toBe(true)
     expect(res.isDefaultWidth).toBe(true)
-    expect(res.rules).toContain('SIDEBAR_COLLAPSIBLE_SEARCH')
-    expect(res.rules).not.toContain('RECLAIM_SIDEBAR')
-    expect(res.rules).not.toContain('FLOATING_COLLAPSIBLE_SEARCH')
+    expect(res.rules).toContain('RECLAIM_SIDEBAR')
+    expect(res.rules).toContain('FLOATING_COLLAPSIBLE_SEARCH')
+    expect(res.rules).not.toContain('SIDEBAR_COLLAPSIBLE_SEARCH')
   })
 
-  test('numeric timeline width (700px) does not reclaim sidebar even when collapsibleSearch=true', () => {
+  test('numeric timeline width (700px) with collapsibleSearch=true reclaims sidebar and activates floating collapsible search', () => {
     const res = evaluateLayoutAndSearchRules({ timelineWidth: '700', collapsibleSearch: true })
+    expect(res.isFullWidth).toBe(false)
+    expect(res.shouldReclaimSidebar).toBe(true)
+    expect(res.isDefaultWidth).toBe(false)
+    expect(res.rules).toContain('CUSTOM_WIDTH_700')
+    expect(res.rules).toContain('RECLAIM_SIDEBAR')
+    expect(res.rules).toContain('FLOATING_COLLAPSIBLE_SEARCH')
+  })
+
+  test('numeric timeline width (700px) with collapsibleSearch=false keeps sidebar and emits custom width', () => {
+    const res = evaluateLayoutAndSearchRules({ timelineWidth: '700', collapsibleSearch: false })
     expect(res.isFullWidth).toBe(false)
     expect(res.shouldReclaimSidebar).toBe(false)
     expect(res.isDefaultWidth).toBe(false)
-    expect(res.rules).toContain('CUSTOM_WIDTH_700')
-    expect(res.rules).toContain('SIDEBAR_COLLAPSIBLE_SEARCH')
-    expect(res.rules).not.toContain('RECLAIM_SIDEBAR')
+    expect(res.rules).toEqual(['CUSTOM_WIDTH_700'])
   })
 
   test('full width mode reclaims sidebar and activates floating collapsible search when enabled', () => {
@@ -1150,12 +1158,15 @@ describe('Timeline width layout decoupling and collapsible search CSS rules', ()
 })
 
 describe('Timeline alignment, width geometry decoupling, and resting search button styling', () => {
-  function getTimelineAlignmentMargins(alignment) {
+  function getTimelineAlignmentMargins(alignment, shouldReclaimSidebar = false) {
     if (alignment === 'left') {
       return { marginLeft: '0 !important', marginRight: 'auto !important' }
     }
     if (alignment === 'right') {
-      return { marginLeft: 'auto !important', marginRight: '24px !important' }
+      return {
+        marginLeft: 'auto !important',
+        marginRight: shouldReclaimSidebar ? '16px !important' : '24px !important',
+      }
     }
     // 'default' and 'center' are identical centered placement
     return { marginLeft: 'auto !important', marginRight: 'auto !important' }
@@ -1171,23 +1182,32 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
     timelineWidth = 'default',
     timelineAlignment = 'default',
     isFullWidth = false,
+    collapsibleSearch = false,
   }) {
     const navWidth = showLabels === 'always' ? 275 : 68
     const nav = { left: 0, right: navWidth, width: navWidth }
+    const full = isFullWidth || timelineWidth === 'full'
+    const shouldReclaimSidebar = full || Boolean(collapsibleSearch)
 
-    if (isFullWidth || timelineWidth === 'full') {
+    if (full) {
       const primary = { left: navWidth, right: viewportWidth, width: viewportWidth - navWidth }
       return { nav, primary, sidebar: null }
     }
 
-    const sidebarWidth = 350
-    const sidebarMarginRight = 16
-    const sidebarRight = viewportWidth - sidebarMarginRight
-    const sidebarLeft = sidebarRight - sidebarWidth
-    const sidebar = { left: sidebarLeft, right: sidebarRight, width: sidebarWidth }
-
     const widthInt = timelineWidth === 'default' ? 600 : parseInt(timelineWidth, 10)
     const primaryWidth = Number.isNaN(widthInt) ? 600 : widthInt
+
+    let sidebar = null
+    let availableRight = viewportWidth
+
+    if (!shouldReclaimSidebar) {
+      const sidebarWidth = 350
+      const sidebarMarginRight = 16
+      const sidebarRight = viewportWidth - sidebarMarginRight
+      const sidebarLeft = sidebarRight - sidebarWidth
+      sidebar = { left: sidebarLeft, right: sidebarRight, width: sidebarWidth }
+      availableRight = sidebarLeft
+    }
 
     let primaryLeft = 0
     let primaryRight = 0
@@ -1196,11 +1216,12 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
       primaryLeft = navWidth
       primaryRight = navWidth + primaryWidth
     } else if (timelineAlignment === 'right') {
-      primaryRight = sidebarLeft - 24
+      const rightGap = shouldReclaimSidebar ? 16 : 24
+      primaryRight = availableRight - rightGap
       primaryLeft = primaryRight - primaryWidth
     } else {
-      // default / center: horizontally centered in available space between nav and sidebar
-      const availableSpace = sidebarLeft - navWidth
+      // default / center: horizontally centered in available space between nav and availableRight
+      const availableSpace = availableRight - navWidth
       const extraSpace = availableSpace - primaryWidth
       const autoMargin = extraSpace / 2
       primaryLeft = navWidth + autoMargin
@@ -1225,10 +1246,13 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
     expect(leftMargins.marginRight).toBe('auto !important')
   })
 
-  test('right alignment anchors to right edge before sidebar gap with auto left margin', () => {
-    const rightMargins = getTimelineAlignmentMargins('right')
-    expect(rightMargins.marginLeft).toBe('auto !important')
-    expect(rightMargins.marginRight).toBe('24px !important')
+  test('right alignment anchors to right edge with 16px when sidebar is reclaimed, and 24px when not', () => {
+    const rightReclaimed = getTimelineAlignmentMargins('right', true)
+    const rightStandard = getTimelineAlignmentMargins('right', false)
+    expect(rightReclaimed.marginLeft).toBe('auto !important')
+    expect(rightReclaimed.marginRight).toBe('16px !important')
+    expect(rightStandard.marginLeft).toBe('auto !important')
+    expect(rightStandard.marginRight).toBe('24px !important')
   })
 
   test('navigation rail width is constant across showLabels modes', () => {

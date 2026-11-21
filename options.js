@@ -642,6 +642,25 @@ function onFormChanged(/** @type {Event} */ e) {
     config.settings.revertMediaCarousel = changedSettings.revertMediaCarousel = isReverted
   }
 
+  // Synchronize timelineWidth and fullWidthContent
+  if (changedSettings.timelineWidth) {
+    const isFull = changedSettings.timelineWidth === 'full'
+    config.settings.fullWidthContent = changedSettings.fullWidthContent = isFull
+    updateFormControl($form.elements.namedItem('fullWidthContent'), isFull)
+  } else if ('fullWidthContent' in changedSettings) {
+    if (changedSettings.fullWidthContent) {
+      if (config.settings.timelineWidth === 'default') {
+        config.settings.timelineWidth = changedSettings.timelineWidth = 'full'
+        updateFormControl($form.elements.namedItem('timelineWidth'), 'full')
+      }
+    } else {
+      if (config.settings.timelineWidth === 'full') {
+        config.settings.timelineWidth = changedSettings.timelineWidth = 'default'
+        updateFormControl($form.elements.namedItem('timelineWidth'), 'default')
+      }
+    }
+  }
+
   // Apply other settings changes based on input
   // Pick Chat when Notifications is fully hidden
   if (
@@ -925,7 +944,10 @@ function updateDisplay() {
   $enabledToggle.title = `${chrome.i18n.getMessage('extensionName')}: ${$enabledLabel.textContent}`
   $body.classList.toggle('disabledHomeTimeline', config.settings.disableHomeTimeline)
   $body.classList.toggle('downloadingMedia', config.settings.downloadMedia)
-  $body.classList.toggle('fullWidthContent', config.settings.fullWidthContent)
+  const isFullWidth =
+    config.settings.timelineWidth === 'full' ||
+    (config.settings.timelineWidth === 'default' && config.settings.fullWidthContent)
+  $body.classList.toggle('fullWidthContent', isFullWidth)
   $body.classList.toggle('hidingBookmarkButton', config.settings.hideBookmarkButton)
   $body.classList.toggle('hidingExploreNav', config.settings.hideExploreNav)
   $body.classList.toggle('hidingMetrics', config.settings.hideMetrics)

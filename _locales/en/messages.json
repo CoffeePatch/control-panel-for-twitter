@@ -763,5 +763,56 @@
   },
   "option_right": {
     "message": "Right"
+  },
+  "option_center": {
+    "message": "Center"
+  },
+  "option_always": {
+    "message": "Always"
+  },
+  "option_hover": {
+    "message": "On hover"
+  },
+  "option_never": {
+    "message": "Never"
+  },
+  "option_fullWidth": {
+    "message": "Full width"
+  },
+  "autoExpandCaptions": {
+    "message": "Auto expand tweet captions"
+  },
+  "centerNavigation": {
+    "message": "Center navigation bar vertically"
+  },
+  "collapsibleSearch": {
+    "message": "Collapsible floating search"
+  },
+  "hideStickyHeader": {
+    "message": "Hide sticky timeline header"
+  },
+  "openSelectedLinksInNewTab": {
+    "message": "Open selected links in new tab"
+  },
+  "openSelectedLinksInNewTabInfo": {
+    "message": "Open tweet author profiles, video addresses, and video source links in a new tab"
+  },
+  "openVideoInNewTabMenuItem": {
+    "message": "Open video in new tab"
+  },
+  "removeTimelineBorders": {
+    "message": "Remove timeline borders"
+  },
+  "removeTweetBorders": {
+    "message": "Remove borders between tweets"
+  },
+  "showLabels": {
+    "message": "Navigation labels"
+  },
+  "timelineAlignment": {
+    "message": "Timeline alignment"
+  },
+  "timelineWidth": {
+    "message": "Timeline width"
   }
 }

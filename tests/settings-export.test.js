@@ -149,6 +149,7 @@ test('restores legacy backup with retired v4 settings and reports warning', () =
       showLabels: 'always',
       openSelectedLinksInNewTab: true,
       mediaView: 'grid',
+      restoreTweetSource: true,
     },
   }
 
@@ -157,10 +158,14 @@ test('restores legacy backup with retired v4 settings and reports warning', () =
   expect(result.settings?.defaultToFollowing).toBe(false)
   expect(result.settings?.mediaView).toBe('grid')
   expect(result.settings?.revertMediaCarousel).toBe(true)
+  expect(result.settings?.autoExpandCaptions).toBe(true)
+  expect(result.settings?.timelineAlignment).toBe('center')
+  expect(result.settings?.showLabels).toBe('always')
+  expect(result.settings?.openSelectedLinksInNewTab).toBe(true)
   expect(result.issues).toEqual([
     {
       code: 'retiredSettings',
-      detail: 'autoExpandCaptions, timelineAlignment, showLabels, openSelectedLinksInNewTab',
+      detail: 'restoreTweetSource',
     },
   ])
 })
@@ -186,7 +191,7 @@ test('rejects legacy backup with genuinely unknown settings', () => {
   ])
 })
 
-test('restores legacy backup containing all 12 known retired v4 settings', () => {
+test('restores legacy backup containing restored custom settings and only reports genuinely retired settings', () => {
   const legacyBackup = {
     format: 'TweetEnhc Settings',
     version: 1,
@@ -211,11 +216,19 @@ test('restores legacy backup containing all 12 known retired v4 settings', () =>
   const result = validateSettingsJson(JSON.stringify(legacyBackup))
   expect(result.settings).not.toBeNull()
   expect(result.settings?.hideForYouTimeline).toBe(false)
+  expect(result.settings?.autoExpandCaptions).toBe(true)
+  expect(result.settings?.timelineAlignment).toBe('center')
+  expect(result.settings?.showLabels).toBe('always')
+  expect(result.settings?.openSelectedLinksInNewTab).toBe(true)
+  expect(result.settings?.removeTimelineBorders).toBe(true)
+  expect(result.settings?.removeTweetBorders).toBe(true)
+  expect(result.settings?.hideStickyHeader).toBe(true)
+  expect(result.settings?.centerNavigation).toBe(true)
+  expect(result.settings?.collapsibleSearch).toBe(true)
   expect(result.issues).toEqual([
     {
       code: 'retiredSettings',
-      detail:
-        'autoExpandCaptions, timelineAlignment, showLabels, openSelectedLinksInNewTab, removeTimelineBorders, removeTweetBorders, hideStickyHeader, centerNavigation, collapsibleSearch, restoreTweetSource, tweakNewLayout, hideToggleNavigation',
+      detail: 'restoreTweetSource, tweakNewLayout, hideToggleNavigation',
     },
   ])
 })

@@ -116,6 +116,9 @@ const DEFAULT_SETTINGS = {
   downloadIconPosition: 'left',
   // Desktop only
   addUserHoverCardAccountLocation: true,
+  autoExpandCaptions: false,
+  centerNavigation: false,
+  collapsibleSearch: false,
   fullWidthContent: false,
   fullWidthMedia: true,
   hideAccountSwitcher: false,
@@ -125,13 +128,20 @@ const DEFAULT_SETTINGS = {
   hideLiveBroadcasts: false,
   hideSidebarContent: true,
   hideSpacesNav: false,
+  hideStickyHeader: false,
   hideSuggestedFollows: false,
   hideTimelineTweetBox: false,
   hideTodaysNews: false,
   hideWhatsHappening: false,
   navBaseFontSize: true,
   navDensity: 'default',
+  openSelectedLinksInNewTab: false,
+  removeTimelineBorders: false,
+  removeTweetBorders: false,
+  showLabels: 'always',
   showRelevantPeople: false,
+  timelineAlignment: 'default',
+  timelineWidth: 'default',
   // Mobile only
   hideLiveBroadcastBar: false,
   preventNextVideoAutoplay: true,
@@ -749,6 +759,7 @@ const locales = {
     LIVE_ON_X: 'Live on X',
     MEDIA_VIEWER: 'Media Viewer',
     MUTE_THIS_CONVERSATION: 'Mute this conversation',
+    OPEN_VIDEO_IN_NEW_TAB: 'Open video in new tab',
     NEW_TWEET: 'New Tweet',
     POST: 'Post',
     POST_ALL: 'Post all',
@@ -3256,6 +3267,8 @@ const ReplaceRegExps = {
 
 /** @enum {string} */
 const Svgs = {
+  SEARCH_PATH:
+    'M10.25 3.75c-3.59 0-6.5 2.91-6.5 6.5s2.91 6.5 6.5 6.5c1.795 0 3.419-.726 4.596-1.904 1.178-1.177 1.904-2.801 1.904-4.596 0-3.59-2.91-6.5-6.5-6.5zm-8.5 6.5c0-4.694 3.806-8.5 8.5-8.5s8.5 3.806 8.5 8.5c0 1.986-.682 3.815-1.824 5.262l4.781 4.781-1.414 1.414-4.781-4.781c-1.447 1.142-3.276 1.824-5.262 1.824-4.694 0-8.5-3.806-8.5-8.5z',
   SUCCESS_PATH: 'M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z',
   DOWNLOAD_PATH:
     'M12 2.5a.75.75 0 0 1 .75.75v10.19l3.72-3.72a.75.75 0 1 1 1.06 1.06l-5 5a.75.75 0 0 1-1.06 0l-5-5a.75.75 0 1 1 1.06-1.06l3.72 3.72V3.25A.75.75 0 0 1 12 2.5ZM3.75 18a.75.75 0 0 1 .75.75v1.5c0 .414.336.75.75.75h13.5a.75.75 0 0 1 .75-.75v-1.5a.75.75 0 0 1 1.5 0v1.5A2.25 2.25 0 0 1 18.75 22H5.25A2.25 2.25 0 0 1 3 19.75v-1.5a.75.75 0 0 1 .75-.75Z',
@@ -5085,6 +5098,110 @@ function addDownloadButton($tweetOrContainer) {
   }
 }
 
+function processTweetCaptions($tweet) {
+  if (!$tweet || !($tweet instanceof HTMLElement)) return false
+  let expanded = false
+
+  // 1. Native "Show more" button on tweet and/or quote tweet
+  let showMoreButtons = $tweet.querySelectorAll(
+    'button[data-testid="tweet-text-show-more-link"], [role="button"][data-testid="tweet-text-show-more-link"]',
+  )
+  for (let $btn of showMoreButtons) {
+    let btnEl = /** @type {HTMLElement} */ ($btn)
+    if (!btnEl.dataset.cpftClicked) {
+      btnEl.dataset.cpftClicked = 'true'
+      try {
+        btnEl.click()
+        expanded = true
+      } catch (err) {
+        warn('Error activating Show more button:', err)
+      }
+    }
+  }
+
+  // 2. Quoted tweet text truncation via -webkit-line-clamp
+  let quoteContainers = Array.from(
+    $tweet.querySelectorAll("div[id^='id__'][aria-labelledby^='id__']"),
+  )
+  for (let qc of getNestedQuoteContainers($tweet)) {
+    if (!quoteContainers.includes(qc)) quoteContainers.push(qc)
+  }
+
+  for (let $qc of quoteContainers) {
+    let $quotedTexts = $qc.querySelectorAll('div[data-testid="tweetText"]')
+    for (let $qt of $quotedTexts) {
+      let qtEl = /** @type {HTMLElement} */ ($qt)
+      if (!qtEl.dataset.cpftUnclamped) {
+        qtEl.dataset.cpftUnclamped = 'true'
+        qtEl.classList.add('cpft-unclamped-quote-text')
+        qtEl.style.removeProperty('-webkit-line-clamp')
+        qtEl.style.setProperty('-webkit-line-clamp', 'unset')
+        expanded = true
+      }
+    }
+  }
+
+  return expanded
+}
+
+function expandTweetCaptions($tweet) {
+  if (!enabled || !settings?.autoExpandCaptions) return
+  if (!$tweet || !($tweet instanceof HTMLElement)) return
+
+  processTweetCaptions($tweet)
+
+  let tweetAny = /** @type {any} */ ($tweet)
+  if (tweetAny._cpftCaptionObserver) return
+
+  let timer = null
+  let observer = new MutationObserver(() => {
+    if (!$tweet.isConnected) {
+      cleanup()
+      return
+    }
+    let didExpand = processTweetCaptions($tweet)
+    if (didExpand) {
+      cleanup()
+    }
+  })
+
+  function cleanup() {
+    clearTimeout(timer)
+    observer.disconnect()
+    delete tweetAny._cpftCaptionObserver
+  }
+
+  timer = setTimeout(cleanup, 2500)
+  tweetAny._cpftCaptionObserver = observer
+
+  try {
+    observer.observe($tweet, {
+      childList: true,
+      subtree: true,
+    })
+  } catch {
+    cleanup()
+  }
+}
+
+function teardownAutoExpandCaptions() {
+  let tweets = document.querySelectorAll('article[data-testid="tweet"]')
+  for (let $t of tweets) {
+    let tweetAny = /** @type {any} */ ($t)
+    if (tweetAny._cpftCaptionObserver) {
+      tweetAny._cpftCaptionObserver.disconnect()
+      delete tweetAny._cpftCaptionObserver
+    }
+  }
+  let unclamped = document.querySelectorAll('[data-cpft-unclamped="true"]')
+  for (let $el of unclamped) {
+    let el = /** @type {HTMLElement} */ ($el)
+    el.removeAttribute('data-cpft-unclamped')
+    el.classList.remove('cpft-unclamped-quote-text')
+    el.style.removeProperty('-webkit-line-clamp')
+  }
+}
+
 function tweakMediaModal($modal) {
   if (!enabled || !settings?.downloadMedia) return
   if (!$modal) return
@@ -5095,6 +5212,9 @@ function tweakMediaModal($modal) {
     for (let $tweet of $tweets) {
       addDownloadButton($tweet)
       processTweetTranslation($tweet)
+      if (settings.autoExpandCaptions) {
+        expandTweetCaptions(/** @type {HTMLElement} */ ($tweet))
+      }
     }
 
     // 2. Process photo/video viewer overlay action bar
@@ -5833,7 +5953,10 @@ function isFullViewEnabled() {
  */
 function isFullWidthTimeline() {
   if (typeof settings === 'undefined') return false
-  return Boolean(settings.fullWidthContent)
+  return (
+    settings.timelineWidth === 'full' ||
+    (settings.timelineWidth === 'default' && Boolean(settings.fullWidthContent))
+  )
 }
 
 /**
@@ -8854,8 +8977,915 @@ async function observeSidebar() {
   })
 }
 
-function observeSideNavItems() {
-  observeSideNavTweetButton()
+function isOnProfilePage() {
+  return Boolean(
+    currentPage === 'profile' || (currentPagePath && URL_PROFILE_RE.test(currentPagePath)),
+  )
+}
+
+function getNavLabelText($item) {
+  let testId = $item.getAttribute('data-testid') || ''
+  let ariaLabel = $item.getAttribute('aria-label') || ''
+  let href = $item.getAttribute('href') || ''
+
+  if (testId === 'AppTabBar_Home_Link' || testId.includes('Home')) return 'Home'
+  if (testId === 'AppTabBar_Explore_Link' || testId.includes('Explore')) return 'Explore'
+  if (testId === 'AppTabBar_Notifications_Link' || testId.includes('Notifications'))
+    return 'Notifications'
+  if (testId === 'AppTabBar_DirectMessage_Link' || testId.includes('DirectMessage')) {
+    return href.includes('/i/chat') ? 'Chat' : 'Messages'
+  }
+  if (testId === 'AppTabBar_Profile_Link' || testId.includes('Profile')) return 'Profile'
+  if (testId === 'AppTabBar_More_Menu' || testId.includes('More')) return 'More'
+  if (testId.includes('premium')) return 'Premium'
+  if (testId.includes('Bookmarks')) return 'Bookmarks'
+  if (testId.includes('Lists')) return 'Lists'
+  if (testId.includes('Communities')) return 'Communities'
+
+  if (ariaLabel) {
+    let clean = ariaLabel.replace(/\s*\([^)]*\)/g, '').trim()
+    let lower = clean.toLowerCase()
+    if (lower === 'search and explore') return 'Explore'
+    if (lower === 'more menu items') return 'More'
+    if (lower.startsWith('direct messages')) {
+      return href.includes('/i/chat') ? 'Chat' : 'Messages'
+    }
+    return clean
+  }
+
+  if (href) {
+    let path = href.split('x.com').pop()?.split('?')[0]
+    if (path === '/home') return 'Home'
+    if (path === '/explore') return 'Explore'
+    if (path === '/notifications') return 'Notifications'
+    if (path === '/i/chat') return 'Chat'
+    if (path === '/i/grok') return 'Grok'
+    if (path === '/i/history') return 'History'
+    if (path?.includes('/creators/studio')) return 'Creator Studio'
+    if (path?.includes('/premium')) return 'Premium'
+    if (path === '/i/bookmarks') return 'Bookmarks'
+    if (path === '/i/lists') return 'Lists'
+    if (path === '/i/communities') return 'Communities'
+    if (path?.includes('/verified-orgs')) return 'Verified Orgs'
+  }
+
+  return ''
+}
+
+function getAccountInfo($accountBtn) {
+  let screenName = getUserScreenName()
+  let $avatarContainer = $accountBtn.querySelector('[data-testid^="UserAvatar-Container-"]')
+  if (!screenName && $avatarContainer) {
+    let testId = $avatarContainer.getAttribute('data-testid') || ''
+    screenName = testId.replace('UserAvatar-Container-', '')
+  }
+  if (!screenName) {
+    let $profileLink = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]')
+    let href = $profileLink?.getAttribute('href') || ''
+    screenName = href.split('x.com').pop()?.split('/')[1]?.split('?')[0] || ''
+  }
+
+  let displayName = $accountBtn.querySelector('img')?.getAttribute('alt') || ''
+  if (!displayName) {
+    let userEntities = getStateEntities()?.users?.entities
+    if (userEntities && screenName) {
+      displayName =
+        Object.values(userEntities).find((u) => u.screen_name === screenName)?.name || ''
+    }
+  }
+  if (!displayName) displayName = screenName
+
+  return { screenName, displayName }
+}
+
+function syncNavLabels() {
+  if (!desktop) return
+
+  if (settings.showLabels === 'never') {
+    document
+      .querySelectorAll(
+        '.cpft-nav-label-container, .cpft-tweet-label, .cpft-account-label-container',
+      )
+      .forEach(($el) => $el.remove())
+    let $injectedTweetSpan = /** @type {HTMLElement|null} */ (
+      document.querySelector(
+        '[data-testid="SideNav_NewTweet_Button"] span[data-cpft-injected="true"]',
+      )
+    )
+    if ($injectedTweetSpan) {
+      $injectedTweetSpan.textContent = ''
+      delete $injectedTweetSpan.dataset.cpftInjected
+    }
+    return
+  }
+
+  // 1. Navigation items
+  let $navItems = document.querySelectorAll(`${Selectors.PRIMARY_NAV_DESKTOP} > :is(a, button)`)
+  for (let $item of $navItems) {
+    let $nativeLabel = $item.querySelector(
+      ':scope > div > div[dir]:not([aria-live]):not(.cpft-nav-label-container)',
+    )
+    let hasNative = Boolean($nativeLabel && $nativeLabel.textContent?.trim())
+
+    let $extContainer = $item.querySelector('.cpft-nav-label-container')
+    if (hasNative) {
+      if ($extContainer) $extContainer.remove()
+    } else {
+      let labelText = getNavLabelText($item)
+      if (labelText) {
+        if ($extContainer) {
+          let $span = $extContainer.querySelector('.cpft-nav-label')
+          if ($span && $span.textContent !== labelText) {
+            $span.textContent = labelText
+          }
+        } else {
+          let $row = $item.querySelector(':scope > div') || $item
+          let $container = document.createElement('div')
+          $container.className = 'cpft-nav-label-container'
+          $container.setAttribute('dir', 'ltr')
+          let $span = document.createElement('span')
+          $span.className = 'cpft-nav-label'
+          $span.textContent = labelText
+          $container.appendChild($span)
+          $row.appendChild($container)
+        }
+      }
+    }
+  }
+
+  // 2. Tweet button
+  let $tweetBtn = document.querySelector('[data-testid="SideNav_NewTweet_Button"]')
+  if ($tweetBtn) {
+    let $nativeSpan = /** @type {HTMLElement|null} */ (
+      $tweetBtn.querySelector('span:not(.cpft-tweet-label):not(.cpft-tweet-label *)')
+    )
+    let hasNativeSpan = Boolean(
+      $nativeSpan && $nativeSpan.textContent?.trim() && $nativeSpan.dataset.cpftInjected !== 'true',
+    )
+    let $extTweetLabel = $tweetBtn.querySelector('.cpft-tweet-label')
+
+    if (hasNativeSpan) {
+      if ($extTweetLabel) $extTweetLabel.remove()
+      if (settings.revertXBranding) {
+        setTweetButtonText(/** @type {HTMLElement} */ ($nativeSpan))
+      }
+    } else {
+      let tweetText = getString(settings.revertXBranding ? 'TWEET' : 'POST') || 'Tweet'
+      if ($nativeSpan) {
+        if ($extTweetLabel) $extTweetLabel.remove()
+        if ($nativeSpan.textContent !== tweetText) {
+          $nativeSpan.textContent = tweetText
+        }
+        $nativeSpan.dataset.cpftInjected = 'true'
+      } else {
+        if ($extTweetLabel) {
+          let $span = $extTweetLabel.querySelector('span')
+          if ($span && $span.textContent !== tweetText) {
+            $span.textContent = tweetText
+          }
+        } else {
+          let $spanContainer = document.createElement('span')
+          $spanContainer.className = 'cpft-tweet-label'
+          let $innerSpan = document.createElement('span')
+          $innerSpan.textContent = tweetText
+          $spanContainer.appendChild($innerSpan)
+          let $target = $tweetBtn.querySelector(':scope > div') || $tweetBtn
+          $target.appendChild($spanContainer)
+        }
+      }
+    }
+  }
+
+  // 3. Account switcher
+  let $accountBtn = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]')
+  if ($accountBtn) {
+    let nativeChildrenCount = $accountBtn.querySelectorAll(
+      ':scope > div:not(.cpft-account-label-container)',
+    ).length
+    let $extAccountLabel = $accountBtn.querySelector('.cpft-account-label-container')
+
+    if (nativeChildrenCount > 1) {
+      if ($extAccountLabel) $extAccountLabel.remove()
+    } else {
+      let { screenName, displayName } = getAccountInfo($accountBtn)
+      if (screenName || displayName) {
+        if ($extAccountLabel) {
+          let $nameEl = $extAccountLabel.querySelector('.cpft-account-name')
+          let $handleEl = $extAccountLabel.querySelector('.cpft-account-handle')
+          if ($nameEl && $nameEl.textContent !== displayName) $nameEl.textContent = displayName
+          if ($handleEl && $handleEl.textContent !== `@${screenName}`)
+            $handleEl.textContent = screenName ? `@${screenName}` : ''
+        } else {
+          let $container = document.createElement('div')
+          $container.className = 'cpft-account-label-container'
+
+          let $names = document.createElement('div')
+          $names.className = 'cpft-account-names'
+
+          let $name = document.createElement('div')
+          $name.className = 'cpft-account-name'
+          $name.textContent = displayName || screenName
+
+          let $handle = document.createElement('div')
+          $handle.className = 'cpft-account-handle'
+          $handle.textContent = screenName ? `@${screenName}` : ''
+
+          $names.appendChild($name)
+          if (screenName) $names.appendChild($handle)
+
+          let $more = document.createElement('div')
+          $more.className = 'cpft-account-more'
+
+          let svgNS = 'http://www.w3.org/2000/svg'
+          let $svg = document.createElementNS(svgNS, 'svg')
+          $svg.setAttribute('viewBox', '0 0 24 24')
+          $svg.setAttribute('aria-hidden', 'true')
+          $svg.setAttribute('style', 'width: 18px; height: 18px; fill: currentColor;')
+          let $g = document.createElementNS(svgNS, 'g')
+          let $path = document.createElementNS(svgNS, 'path')
+          $path.setAttribute(
+            'd',
+            'M3 12c0-1.1.9-2 2-2s2 .9 2 2-.9 2-2 2-2-.9-2-2zm9 2c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm7 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z',
+          )
+          $g.appendChild($path)
+          $svg.appendChild($g)
+          $more.appendChild($svg)
+
+          $container.appendChild($names)
+          $container.appendChild($more)
+          $accountBtn.appendChild($container)
+        }
+      }
+    }
+  }
+}
+
+const observeSideNavItems = (() => {
+  /** @type {MutationObserver | null} */
+  let observer
+
+  return async function observeSideNavItems() {
+    if (observer) {
+      observer.disconnect()
+      observer = null
+    }
+
+    if (!desktop) return
+
+    syncNavLabels()
+    observeSideNavTweetButton()
+
+    let $banner = document.querySelector('header[role="banner"]')
+    if (!$banner) {
+      $banner = await getElement('header[role="banner"]', {
+        name: 'header banner',
+        timeout: 3000,
+      }).catch(() => null)
+    }
+    if (!$banner) return
+
+    syncNavLabels()
+
+    observer = observeElement(
+      $banner,
+      () => {
+        syncNavLabels()
+      },
+      {
+        name: 'sidenav banner observer',
+        observers: globalObservers,
+      },
+      {
+        childList: true,
+        subtree: true,
+      },
+    )
+  }
+})()
+
+let collapsibleSearchInitialized = false
+
+function setupCollapsibleSearch() {
+  if (collapsibleSearchInitialized) return
+  collapsibleSearchInitialized = true
+
+  document.addEventListener('focusin', (e) => {
+    if (!desktop || !settings.collapsibleSearch || isOnSearchPage()) return
+    let $target = /** @type {HTMLElement} */ (e.target)
+    let $form = $target?.closest('form[role="search"]')
+    if ($form) {
+      $form.classList.add('SearchExpanded')
+    }
+  })
+
+  document.addEventListener('focusout', (e) => {
+    if (!desktop || !settings.collapsibleSearch || isOnSearchPage()) return
+    let $related = /** @type {HTMLElement} */ (e.relatedTarget)
+    let $form = /** @type {HTMLElement} */ (e.target)?.closest('form[role="search"]')
+    if ($form && (!$related || !$related.closest('form[role="search"]'))) {
+      $form.classList.remove('SearchExpanded')
+    }
+  })
+
+  document.addEventListener('click', (e) => {
+    if (!desktop || !settings.collapsibleSearch || isOnSearchPage()) return
+    let $target = /** @type {HTMLElement} */ (e.target)
+    let $form = $target?.closest('form[role="search"]')
+    if ($form) {
+      if ($target.closest('button, [role="button"], [role="option"], [role="listbox"], a')) {
+        return
+      }
+      let $input = $form.querySelector('input[role="combobox"]')
+      if ($input && document.activeElement !== $input) {
+        /** @type {HTMLElement} */ ($input).focus()
+      }
+    }
+  })
+}
+
+async function setupProfileHeaderSearch() {
+  if (!desktop) return
+
+  let isFullWidth =
+    settings.timelineWidth === 'full' ||
+    (settings.timelineWidth === 'default' && settings.fullWidthContent)
+  if (!isFullWidth) {
+    document.querySelectorAll('.cpft_universal_search_action').forEach((el) => el.remove())
+    return
+  }
+
+  let $header = await getElement(Selectors.DESKTOP_TIMELINE_HEADER, {
+    name: 'desktop profile timeline header',
+    stopIf: pageIsNot(currentPage),
+    timeout: 3000,
+  })
+  if (!$header) return
+
+  function ensureSearchButton() {
+    let isFullWidthNow =
+      settings.timelineWidth === 'full' ||
+      (settings.timelineWidth === 'default' && settings.fullWidthContent)
+    if (!isFullWidthNow || !desktop) {
+      $header.querySelectorAll('.cpft_universal_search_action').forEach((el) => el.remove())
+      return
+    }
+
+    let $headerInner = $header.firstElementChild || $header
+    if (!$headerInner) return
+
+    let $searchAction = /** @type {HTMLElement} */ (
+      $headerInner.querySelector('.cpft_universal_search_action')
+    )
+    if (!$searchAction) {
+      $searchAction = document.createElement('div')
+      $searchAction.className = 'cpft_universal_search_action'
+
+      let $btn = document.createElement('button')
+      $btn.type = 'button'
+      $btn.className = 'cpft_universal_search_btn'
+      $btn.setAttribute('aria-label', 'Search')
+      $btn.setAttribute('title', 'Search X (Universal Search)')
+
+      $btn.appendChild(createSvgIcon(Svgs.SEARCH_PATH, 'cpft_universal_search_icon'))
+
+      $btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        let $searchForm = /** @type {HTMLElement} */ (
+          document.querySelector(`${Selectors.SIDEBAR} form[role="search"]`) ||
+          document.querySelector('form[role="search"]')
+        )
+        if ($searchForm) {
+          let $input = /** @type {HTMLElement} */ ($searchForm.querySelector('input[role="combobox"]'))
+          if ($searchForm.classList.contains('SearchExpanded') && document.activeElement === $input) {
+            $input.blur()
+            $searchForm.classList.remove('SearchExpanded')
+          } else {
+            $searchForm.classList.add('SearchExpanded')
+            if ($input) {
+              $input.focus()
+            }
+          }
+        }
+      })
+
+      $searchAction.appendChild($btn)
+    }
+
+    // Find Twitter's action container (Follow button, More button, etc.)
+    let $actionContainer = null
+    for (let $child of $headerInner.children) {
+      if ($child === $searchAction) continue
+      if ($child.querySelector('h2')) continue
+      if ($child.querySelector('button, [role="button"], a')) {
+        $actionContainer = $child
+        break
+      }
+    }
+
+    if ($actionContainer) {
+      if ($searchAction.nextElementSibling !== $actionContainer) {
+        $headerInner.insertBefore($searchAction, $actionContainer)
+      }
+    } else if (
+      $searchAction.parentElement !== $headerInner ||
+      $searchAction !== $headerInner.lastElementChild
+    ) {
+      $headerInner.appendChild($searchAction)
+    }
+  }
+
+  ensureSearchButton()
+
+  observeElement(
+    $header,
+    () => {
+      ensureSearchButton()
+    },
+    {
+      name: 'profile header search',
+      observers: pageObservers,
+    },
+    {
+      childList: true,
+      subtree: true,
+    },
+  )
+}
+
+let lastContextMenuCoords = null
+let lastContextMenuVideoTarget = null
+let lastContextMenuVideoTimestamp = 0
+let videoMenuObserver = null
+let videoMenuTimeout = null
+
+function openInNewTab(url, active = false) {
+  if (!url || typeof url !== 'string') return
+  let fullUrl = url.startsWith('http') ? url : new URL(url, location.origin).href
+  try {
+    let parsed = new URL(fullUrl)
+    let host = parsed.hostname.toLowerCase()
+    if (
+      host !== 'twitter.com' &&
+      !host.endsWith('.twitter.com') &&
+      host !== 'x.com' &&
+      !host.endsWith('.x.com')
+    ) {
+      return
+    }
+  } catch {
+    return
+  }
+  document.dispatchEvent(
+    new CustomEvent('cpftOpenTab', {
+      detail: { url: fullUrl, active },
+    }),
+  )
+}
+
+function isTargetAuthorLink(link) {
+  if (!link || !link.getAttribute) return false
+  let href = link.getAttribute('href')
+  if (!href || href.startsWith('#') || href.includes('/status/')) return false
+
+  let $tweet =
+    link.closest(Selectors.TWEET) ||
+    link.closest('article') ||
+    link.closest('[data-testid="cellInnerDiv"]')
+  if (!$tweet) return false
+
+  let userNameContainer = link.closest('[data-testid="User-Name"]')
+  if (userNameContainer) {
+    if (link.querySelector('time') || link.closest('time')) return false
+    return true
+  }
+
+  let avatarContainer = link.closest('[data-testid="Tweet-User-Avatar"]')
+  if (avatarContainer) {
+    return true
+  }
+
+  return false
+}
+
+function isTargetAttributionLink(link) {
+  if (!link || !link.getAttribute) return false
+  let href = link.getAttribute('href')
+  if (!href || href.startsWith('#')) return false
+
+  let videoContainer = link.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]')
+  if (!videoContainer) return false
+
+  if (link.closest('[data-testid="app-bar"], [role="toolbar"], [role="menu"]')) return false
+
+  return true
+}
+
+function getVideoUrlFromTweet($tweet) {
+  if (!$tweet) return null
+  let { author, username, tweetId } = getTweetMetadata($tweet)
+  let user = (username || author || '').replace(/^@/, '')
+  if (user && tweetId) {
+    return `https://${location.host}/${user}/status/${tweetId}/video/1`
+  }
+
+  let statusLinks = Array.from($tweet.querySelectorAll('a[href*="/status/"]'))
+  for (let link of statusLinks) {
+    let href = link.getAttribute('href') || ''
+    let m = href.match(/\/([a-zA-Z\d_]{1,20})\/status\/(\d+)/)
+    if (m && !href.includes('/photo/') && !href.includes('/analytics')) {
+      return `https://${location.host}/${m[1]}/status/${m[2]}/video/1`
+    }
+  }
+  return null
+}
+
+function resolveVideoUrl(videoEl, menuEl) {
+  if (menuEl) {
+    let $tweet = menuEl.closest(Selectors.TWEET) || menuEl.closest('article')
+    if ($tweet) {
+      let url = getVideoUrlFromTweet($tweet)
+      if (url) return url
+    }
+  }
+
+  if (videoEl) {
+    let videoContainer =
+      videoEl.closest?.('[data-testid="videoPlayer"], [data-testid="videoComponent"]') || videoEl
+    let $attrib = videoContainer.querySelector?.('a[href*="/status/"]')
+    if ($attrib) {
+      let href = $attrib.getAttribute('href')
+      if (href) {
+        let full = new URL(href, location.origin).href
+        return full.includes('/video/') ? full : `${full.replace(/\/$/, '')}/video/1`
+      }
+    }
+
+    let $tweet = videoEl.closest?.(Selectors.TWEET) || videoEl.closest?.('article')
+    if ($tweet) {
+      let url = getVideoUrlFromTweet($tweet)
+      if (url) return url
+    }
+  }
+
+  if (lastContextMenuCoords) {
+    let elements = document.elementsFromPoint(lastContextMenuCoords.x, lastContextMenuCoords.y)
+    for (let el of elements) {
+      let $tweet = el.closest?.(Selectors.TWEET) || el.closest?.('article')
+      if ($tweet) {
+        let url = getVideoUrlFromTweet($tweet)
+        if (url) return url
+      }
+    }
+  }
+
+  let match = location.pathname.match(URL_TWEET_BASE_RE)
+  if (match) {
+    let [_, username, tweetId] = match
+    return `https://${location.host}/${username}/status/${tweetId}/video/1`
+  }
+
+  let $vid = videoEl?.matches?.('video') ? videoEl : videoEl?.querySelector?.('video')
+  if ($vid && $vid.src && $vid.src.startsWith('http') && !$vid.src.startsWith('blob:')) {
+    return $vid.src
+  }
+
+  return null
+}
+
+function isExactCopyVideoText(text) {
+  if (!text || typeof text !== 'string') return false
+  let trimmed = text.trim().toLowerCase()
+  if (trimmed.length > 45 || trimmed.length < 3) return false
+  return (
+    trimmed === 'copy video address' ||
+    trimmed === 'copy video link' ||
+    trimmed === 'copy video url' ||
+    trimmed.startsWith('copy video') ||
+    trimmed.includes('copiar dirección') ||
+    trimmed.includes("copier l'adresse") ||
+    trimmed.includes("copia l'indirizzo") ||
+    trimmed.includes('動画のアドレス') ||
+    trimmed.includes('動画アドレス') ||
+    trimmed.includes('동영상 주소') ||
+    trimmed.includes('复制视频地址') ||
+    trimmed.includes('複製影片網址')
+  )
+}
+
+function findCopyVideoItem(root = document) {
+  let menuItems = Array.from(root.querySelectorAll('[role="menuitem"]'))
+  for (let item of menuItems) {
+    if (isExactCopyVideoText(item.textContent)) {
+      return item
+    }
+  }
+
+  let layers = document.querySelector('#layers')
+  if (layers) {
+    let layerSpans = Array.from(layers.querySelectorAll('span, div'))
+    for (let el of layerSpans) {
+      if (el.children.length === 0 && isExactCopyVideoText(el.textContent)) {
+        return (
+          /** @type {HTMLElement} */ (
+            el.closest('[role="menuitem"]') || el.closest('[role="button"]') || el.parentElement
+          )
+        )
+      }
+    }
+  }
+
+  let allSpans = Array.from(root.querySelectorAll('span'))
+  for (let el of allSpans) {
+    if (el.children.length === 0 && isExactCopyVideoText(el.textContent)) {
+      return (
+        /** @type {HTMLElement} */ (
+          el.closest('[role="menuitem"]') || el.closest('[role="button"]') || el.parentElement
+        )
+      )
+    }
+  }
+
+  return null
+}
+
+function isEquivalentOpenVideoText(text) {
+  if (!text || typeof text !== 'string') return false
+  let trimmed = text.trim().toLowerCase()
+  if (trimmed.length > 50 || trimmed.length < 3) return false
+
+  let currentLabel = (getString('OPEN_VIDEO_IN_NEW_TAB') || '').trim().toLowerCase()
+  if (currentLabel && trimmed === currentLabel) return true
+
+  return (
+    trimmed === 'open video in new tab' ||
+    trimmed === 'open in new tab' ||
+    trimmed === 'abrir video en una nueva pestaña' ||
+    trimmed === 'abrir vídeo en una nueva pestaña' ||
+    trimmed === 'abrir en una nueva pestaña' ||
+    trimmed === "ouvrir la vidéo dans un nouvel onglet" ||
+    trimmed === "ouvrir la video dans un nouvel onglet" ||
+    trimmed === "ouvrir dans un nouvel onglet" ||
+    trimmed === 'apri video in una nuova scheda' ||
+    trimmed === 'apri in una nuova scheda' ||
+    trimmed === '新しいタブで動画を開く' ||
+    trimmed === '新しいタブで開く' ||
+    trimmed === '새 탭에서 동영상 열기' ||
+    trimmed === '새 탭에서 열기' ||
+    trimmed === '在新标签页中打开视频' ||
+    trimmed === '在新标签页中打开' ||
+    trimmed === '在新分頁中開啟影片' ||
+    trimmed === '在新分頁中開啟'
+  )
+}
+
+function isEquivalentOpenVideoMenuItem(el) {
+  if (!el) return false
+  if (el.getAttribute?.('data-cpft-menu-item') === 'open-video-in-new-tab') return true
+  let directText = el.textContent || ''
+  if (isEquivalentOpenVideoText(directText)) return true
+  let textNodes = el.querySelectorAll?.('span, div') || []
+  for (let node of textNodes) {
+    if (node.children.length === 0 && isEquivalentOpenVideoText(node.textContent)) {
+      return true
+    }
+  }
+  return false
+}
+
+function tryInjectVideoContextMenu(root = document) {
+  if (!enabled || !settings.openSelectedLinksInNewTab) return false
+
+  let $copyItem = findCopyVideoItem(root)
+  if (!$copyItem) return false
+
+  let menuContainer =
+    $copyItem.closest('[role="menu"]') ||
+    $copyItem.closest('[data-testid="Dropdown"]') ||
+    $copyItem.parentElement
+  if (!menuContainer) return false
+
+  let existingItems = Array.from(
+    menuContainer.querySelectorAll(
+      '[role="menuitem"], [role="button"], [data-cpft-menu-item="open-video-in-new-tab"]',
+    ),
+  )
+  if (!existingItems.includes($copyItem)) {
+    existingItems.push($copyItem)
+  }
+
+  let cpftItems = []
+  let nativeEquivalentItem = null
+
+  for (let item of existingItems) {
+    if (item.getAttribute?.('data-cpft-menu-item') === 'open-video-in-new-tab') {
+      cpftItems.push(item)
+    } else if (item !== $copyItem && isEquivalentOpenVideoMenuItem(item)) {
+      nativeEquivalentItem = item
+    }
+  }
+
+  if (nativeEquivalentItem) {
+    for (let cpftEl of cpftItems) {
+      cpftEl.remove()
+    }
+    return true
+  }
+
+  if (cpftItems.length > 0) {
+    for (let i = 1; i < cpftItems.length; i++) {
+      cpftItems[i].remove()
+    }
+    return true
+  }
+
+  let $openItem = /** @type {HTMLElement} */ ($copyItem.cloneNode(true))
+  $openItem.setAttribute('data-cpft-menu-item', 'open-video-in-new-tab')
+
+  let labelText = getString('OPEN_VIDEO_IN_NEW_TAB') || 'Open video in new tab'
+
+  let found = false
+  let textNodes = Array.from($openItem.querySelectorAll('span, div'))
+  for (let node of textNodes) {
+    if (node.children.length === 0 && isExactCopyVideoText(node.textContent)) {
+      node.textContent = labelText
+      found = true
+      break
+    }
+  }
+  if (!found) {
+    let s = $openItem.querySelector('span')
+    if (s) s.textContent = labelText
+    else $openItem.textContent = labelText
+  }
+
+  let $svg = $openItem.querySelector('svg')
+  if ($svg) {
+    $svg.innerHTML =
+      '<g><path d="M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"></path></g>'
+  }
+
+  $openItem.addEventListener('mouseenter', () => {
+    $openItem.style.backgroundColor = 'rgba(255, 255, 255, 0.1)'
+  })
+  $openItem.addEventListener('mouseleave', () => {
+    $openItem.style.backgroundColor = ''
+  })
+
+  $openItem.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    e.stopImmediatePropagation()
+
+    let videoUrl = resolveVideoUrl(lastContextMenuVideoTarget, $copyItem)
+    if (videoUrl) {
+      openInNewTab(videoUrl, false)
+    }
+
+    let mask = /** @type {HTMLElement} */ (document.querySelector('#layers [data-testid="mask"]'))
+    if (mask) {
+      mask.click()
+    } else {
+      let menu = $openItem.closest('[role="menu"]') || menuContainer
+      menu?.remove?.()
+      document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    }
+  })
+
+  $copyItem.after($openItem)
+  return true
+}
+
+function startWatchingForVideoContextMenu() {
+  if (videoMenuObserver) {
+    videoMenuObserver.disconnect()
+    videoMenuObserver = null
+  }
+  if (videoMenuTimeout) {
+    clearTimeout(videoMenuTimeout)
+    videoMenuTimeout = null
+  }
+
+  function check() {
+    return tryInjectVideoContextMenu(document)
+  }
+
+  if (check()) return
+
+  for (let delay of [20, 50, 100, 200, 350, 550, 850, 1200, 1800, 2500]) {
+    setTimeout(() => {
+      if (check() && videoMenuObserver) {
+        videoMenuObserver.disconnect()
+        videoMenuObserver = null
+      }
+    }, delay)
+  }
+
+  videoMenuObserver = new MutationObserver(() => {
+    if (check()) {
+      videoMenuObserver?.disconnect()
+      videoMenuObserver = null
+    }
+  })
+
+  let layers = document.querySelector('#layers')
+  if (layers) {
+    videoMenuObserver.observe(layers, { childList: true, subtree: true })
+  }
+  videoMenuObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+  })
+
+  videoMenuTimeout = setTimeout(() => {
+    videoMenuObserver?.disconnect()
+    videoMenuObserver = null
+  }, 5000)
+}
+
+function checkVideoContextMenu($popup) {
+  if (tryInjectVideoContextMenu($popup)) return
+
+  let obs = new MutationObserver(() => {
+    if (tryInjectVideoContextMenu($popup)) {
+      obs.disconnect()
+    }
+  })
+  obs.observe($popup, { childList: true, subtree: true })
+  setTimeout(() => obs.disconnect(), 3000)
+}
+
+function setupOpenSelectedLinksInNewTab() {
+  document.addEventListener(
+    'contextmenu',
+    (event) => {
+      if (!enabled || !settings.openSelectedLinksInNewTab) return
+
+      let target = /** @type {HTMLElement} */ (event.target)
+      lastContextMenuCoords = { x: event.clientX, y: event.clientY }
+      lastContextMenuVideoTimestamp = Date.now()
+
+      let elements = document.elementsFromPoint(event.clientX, event.clientY)
+      let foundVideo = null
+      for (let el of elements) {
+        if (el instanceof HTMLVideoElement) {
+          foundVideo = el
+          break
+        }
+        let vid = el.querySelector?.('video')
+        if (vid) {
+          foundVideo = vid
+          break
+        }
+      }
+
+      if (foundVideo) {
+        lastContextMenuVideoTarget = foundVideo
+      } else if (target) {
+        lastContextMenuVideoTarget =
+          target.closest('video') ||
+          target.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]') ||
+          target.querySelector?.('video') ||
+          target
+      }
+
+      startWatchingForVideoContextMenu()
+    },
+    true,
+  )
+
+  document.addEventListener(
+    'click',
+    (event) => {
+      if (!enabled || !settings.openSelectedLinksInNewTab) return
+
+      if (event.button !== 0) return
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+
+      let target = /** @type {HTMLElement} */ (event.target)
+      if (!target) return
+
+      let link = /** @type {HTMLAnchorElement} */ (target.closest('a'))
+      if (!link) return
+
+      if (isTargetAuthorLink(link)) {
+        event.preventDefault()
+        event.stopPropagation()
+        event.stopImmediatePropagation()
+        openInNewTab(link.href, false)
+        return
+      }
+
+      if (isTargetAttributionLink(link)) {
+        event.preventDefault()
+        event.stopPropagation()
+        event.stopImmediatePropagation()
+        openInNewTab(link.href, false)
+        return
+      }
+    },
+    true,
+  )
 }
 
 const observeSideNavTweetButton = (() => {
@@ -9618,43 +10648,1126 @@ const configureCss = (() => {
           )
         }
       }
-      if (settings.fullWidthContent) {
+      let shouldReclaimSidebar = settings.timelineWidth === 'full' || (settings.timelineWidth === 'default' && settings.fullWidthContent)
+      let alignment = settings.timelineAlignment || 'default'
+
+      if (shouldReclaimSidebar) {
+        let navWidth = (settings.showLabels === "always") ? "275px" : "68px"
+
+        // Dock navigation rail firmly to the left edge
         cssRules.push(`
-          /* Use full width when the sidebar is visible */
-          body.Sidebar${FULL_WIDTH_BODY_PSEUDO} ${Selectors.PRIMARY_COLUMN},
-          body.Sidebar${FULL_WIDTH_BODY_PSEUDO} ${Selectors.PRIMARY_COLUMN} > div:first-child > div:last-child {
-            max-width: 990px;
+        @media only screen and (min-width: 988px) {
+          header[role="banner"] {
+            flex-grow: 0 !important;
+            flex-shrink: 0 !important;
+            width: ${navWidth} !important;
+            min-width: ${navWidth} !important;
+            max-width: ${navWidth} !important;
+            align-items: flex-start !important;
+            overflow: visible !important;
           }
-          /* Make the "What's happening" input keep its original width */
-          body.HomeTimeline ${Selectors.PRIMARY_COLUMN} > div:first-child > div:nth-of-type(3) div[role="progressbar"] + div {
-            max-width: 598px;
+          header[role="banner"] > div {
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            bottom: 0 !important;
+            width: ${navWidth} !important;
+            min-width: ${navWidth} !important;
+            max-width: ${navWidth} !important;
+            align-items: flex-start !important;
+            overflow: visible !important;
+            z-index: 999 !important;
           }
-          /* Use full width when the sidebar is not visible */
-          body:not(.Sidebar)${FULL_WIDTH_BODY_PSEUDO} header[role="banner"] {
-            flex-grow: 0;
+          header[role="banner"] > div > div {
+            width: ${navWidth} !important;
+            min-width: ${navWidth} !important;
+            max-width: ${navWidth} !important;
+            align-items: flex-start !important;
+            overflow: visible !important;
+            box-sizing: border-box !important;
           }
-          body:not(.Sidebar)${FULL_WIDTH_BODY_PSEUDO} main[role="main"] > div {
-            width: 100%;
+          header[role="banner"] > div > div > div {
+            width: ${navWidth} !important;
+            min-width: ${navWidth} !important;
+            max-width: ${navWidth} !important;
+            align-items: ${settings.showLabels === 'always' ? 'stretch' : 'flex-start'} !important;
+            overflow: visible !important;
+            box-sizing: border-box !important;
+            ${settings.showLabels !== 'always' ? 'padding-left: 9px !important; padding-right: 9px !important;' : 'padding-left: 8px !important; padding-right: 8px !important;'}
           }
-          body:not(.Sidebar)${FULL_WIDTH_BODY_PSEUDO} ${Selectors.PRIMARY_COLUMN} {
-            max-width: unset;
-            width: 100%;
+          main[role="main"] {
+            flex-grow: 1 !important;
+            width: calc(100% - ${navWidth}) !important;
+            max-width: calc(100% - ${navWidth}) !important;
+            box-sizing: border-box !important;
           }
-          body:not(.Sidebar)${FULL_WIDTH_BODY_PSEUDO} ${Selectors.PRIMARY_COLUMN} > div:first-child > div:first-child div,
-          body:not(.Sidebar)${FULL_WIDTH_BODY_PSEUDO} ${Selectors.PRIMARY_COLUMN} > div:first-child > div:last-child {
-            max-width: unset;
-          }
+        }
         `)
-        if (!settings.fullWidthMedia) {
-          // Make media & cards keep their original width
+
+        if (alignment === 'left') {
           cssRules.push(`
-            body${FULL_WIDTH_BODY_PSEUDO} ${Selectors.PRIMARY_COLUMN} ${Selectors.TWEET} > div > div > div:nth-of-type(2) > div:nth-of-type(2) > div[id][aria-labelledby]:not(:empty) {
-              max-width: 504px;
+          @media only screen and (min-width: 988px) {
+            main[role="main"] {
+              align-items: flex-start !important;
             }
+            body:not(.Search) main[role="main"] > div {
+              margin-left: 0 !important;
+              margin-right: auto !important;
+            }
+          }
+          `)
+        } else if (alignment === 'right') {
+          cssRules.push(`
+          @media only screen and (min-width: 988px) {
+            main[role="main"] {
+              align-items: flex-end !important;
+            }
+            body:not(.Search) main[role="main"] > div {
+              margin-left: auto !important;
+              margin-right: 0 !important;
+            }
+          }
+          `)
+        } else {
+          cssRules.push(`
+          @media only screen and (min-width: 988px) {
+            main[role="main"] {
+              align-items: center !important;
+            }
+            body:not(.Search) main[role="main"] > div {
+              margin: 0 auto !important;
+            }
+          }
           `)
         }
-        // Hide the sidebar when present
-        hideCssSelectors.push(`body.Sidebar${FULL_WIDTH_BODY_PSEUDO} ${Selectors.SIDEBAR}`)
+
+        cssRules.push(`
+        @media only screen and (min-width: 988px) {
+          body:not(.Search) main[role="main"] > div {
+            width: 100% !important;
+            max-width: 100% !important;
+          }
+          body:not(.Search) main[role="main"] > div > div {
+            width: 100% !important;
+            max-width: 100% !important;
+          }
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
+            width: 100% !important;
+            max-width: 100% !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+            box-sizing: border-box !important;
+          }
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} section,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} section > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} [data-testid="cellInnerDiv"],
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} [data-testid="cellInnerDiv"] > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} [data-testid="tweet"],
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} [data-testid="tweet"] > div {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+          }
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child section,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child section > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child section > div > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child div:not([data-testid="cellInnerDiv"] *):not(${Selectors.TWEET} *):not([data-testid="tweetPhoto"] *):not([data-testid="videoPlayer"] *):not([data-testid="videoComponent"] *):not([id][aria-labelledby] *):not([data-testid="dm-message-list-container"] *) {
+            max-width: unset !important;
+          }
+        }
+        `)
+      } else {
+        let timelineWidthPx = 600
+        if (settings.timelineWidth && settings.timelineWidth !== 'default') {
+          let w = parseInt(settings.timelineWidth, 10)
+          if (!isNaN(w) && w >= 600 && w <= 900) {
+            timelineWidthPx = w
+          }
+        }
+        let wrapperWidth = timelineWidthPx + 390
+        let navWidth = (settings.showLabels === "always") ? "275px" : "68px"
+
+        cssRules.push(`
+        @media only screen and (min-width: 988px) {
+          header[role="banner"] {
+            flex-grow: 0 !important;
+            flex-shrink: 0 !important;
+            width: ${navWidth} !important;
+            min-width: ${navWidth} !important;
+            max-width: ${navWidth} !important;
+            align-items: flex-start !important;
+            overflow: visible !important;
+          }
+          header[role="banner"] > div {
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            bottom: 0 !important;
+            width: ${navWidth} !important;
+            min-width: ${navWidth} !important;
+            max-width: ${navWidth} !important;
+            align-items: flex-start !important;
+            overflow: visible !important;
+            z-index: 999 !important;
+          }
+          header[role="banner"] > div > div {
+            width: ${navWidth} !important;
+            min-width: ${navWidth} !important;
+            max-width: ${navWidth} !important;
+            align-items: flex-start !important;
+            overflow: visible !important;
+            box-sizing: border-box !important;
+          }
+          header[role="banner"] > div > div > div {
+            width: ${navWidth} !important;
+            min-width: ${navWidth} !important;
+            max-width: ${navWidth} !important;
+            align-items: ${settings.showLabels === 'always' ? 'stretch' : 'flex-start'} !important;
+            overflow: visible !important;
+            box-sizing: border-box !important;
+            ${settings.showLabels !== 'always' ? 'padding-left: 9px !important; padding-right: 9px !important;' : 'padding-left: 8px !important; padding-right: 8px !important;'}
+          }
+          main[role="main"] {
+            flex-grow: 1 !important;
+            width: calc(100% - ${navWidth}) !important;
+            max-width: calc(100% - ${navWidth}) !important;
+            box-sizing: border-box !important;
+          }
+        }
+        `)
+
+        if (alignment === 'left') {
+          cssRules.push(`
+          @media only screen and (min-width: 988px) {
+            main[role="main"] {
+              align-items: flex-start !important;
+            }
+            body:not(.Search) main[role="main"] > div {
+              margin-left: 0 !important;
+              margin-right: auto !important;
+            }
+          }
+          `)
+        } else if (alignment === 'right') {
+          cssRules.push(`
+          @media only screen and (min-width: 988px) {
+            main[role="main"] {
+              align-items: flex-end !important;
+            }
+            body:not(.Search) main[role="main"] > div {
+              margin-left: auto !important;
+              margin-right: 0 !important;
+            }
+          }
+          `)
+        } else {
+          cssRules.push(`
+          @media only screen and (min-width: 988px) {
+            main[role="main"] {
+              align-items: center !important;
+            }
+            body:not(.Search) main[role="main"] > div {
+              margin: 0 auto !important;
+            }
+          }
+          `)
+        }
+
+        cssRules.push(`
+        @media only screen and (min-width: 988px) {
+          body:not(.Search) main[role="main"] > div {
+            width: ${wrapperWidth}px !important;
+            max-width: 100% !important;
+          }
+          body:not(.Search) main[role="main"] > div > div {
+            width: 100% !important;
+            max-width: 100% !important;
+          }
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
+            width: ${timelineWidthPx}px !important;
+            max-width: 100% !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+            box-sizing: border-box !important;
+          }
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} section,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} section > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} [data-testid="cellInnerDiv"],
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} [data-testid="cellInnerDiv"] > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} [data-testid="tweet"],
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} [data-testid="tweet"] > div {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+          }
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child section,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child section > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child section > div > div,
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child div:not([data-testid="cellInnerDiv"] *):not(${Selectors.TWEET} *):not([data-testid="tweetPhoto"] *):not([data-testid="videoPlayer"] *):not([data-testid="videoComponent"] *):not([id][aria-labelledby] *):not([data-testid="dm-message-list-container"] *) {
+            max-width: unset !important;
+          }
+        }
+        `)
+      }
+
+      if (shouldReclaimSidebar) {
+        cssRules.push(`
+        /* Reclaim sidebar layout footprint on non-search pages */
+        @media only screen and (min-width: 988px) {
+          body:not(.Search) main[role="main"] > div,
+          body:not(.Search) main[role="main"] > div > div {
+            overflow: visible !important;
+          }
+          body:not(.Search) ${Selectors.SIDEBAR} {
+            visibility: hidden !important;
+            width: 0 !important;
+            min-width: 0 !important;
+            max-width: 0 !important;
+            flex-basis: 0 !important;
+            flex-grow: 0 !important;
+            flex-shrink: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: none !important;
+            position: relative !important;
+            z-index: 99 !important;
+            overflow: visible !important;
+          }
+          body:not(.Search) ${Selectors.SIDEBAR} > div {
+            overflow: visible !important;
+          }
+        }
+        /* Top-level overlay search bar behavior */
+        @media only screen and (min-width: 988px) {
+          body:not(.Search) ${Selectors.SIDEBAR} form[role="search"] {
+            visibility: visible !important;
+            position: fixed !important;
+            top: 12px !important;
+            right: 16px !important;
+            width: auto !important;
+            z-index: 9999 !important;
+          }
+          ${settings.collapsibleSearch ? `
+          body:not(.Search) ${Selectors.SIDEBAR} form[role="search"] input[role="combobox"] {
+            width: 140px !important;
+            transition: width 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+          }
+          body:not(.Search) ${Selectors.SIDEBAR} form[role="search"]:is(:focus-within, .SearchExpanded) {
+            width: 350px !important;
+            max-width: calc(100vw - 32px) !important;
+            backdrop-filter: blur(12px) !important;
+          }
+          body:not(.Search) ${Selectors.SIDEBAR} form[role="search"]:is(:focus-within, .SearchExpanded) input[role="combobox"] {
+            width: 100% !important;
+          }
+          ` : `
+          body:not(.Search) ${Selectors.SIDEBAR} form[role="search"] input[role="combobox"] {
+            width: 300px !important;
+            max-width: calc(100vw - 32px) !important;
+          }
+          `}
+          body:not(.Search) ${Selectors.SIDEBAR} div[style*="left: -12px"],
+          body:not(.Search) ${Selectors.SIDEBAR} div[style*="left: -8px"] {
+            left: unset !important;
+            right: 0 !important;
+            width: 350px !important;
+            max-width: calc(100vw - 32px) !important;
+          }
+          /* Hide floating search capsule on profile pages in full-width mode when not active */
+          body.Profile:not(.Search) ${Selectors.SIDEBAR} form[role="search"]:not(:focus-within, .SearchExpanded) {
+            visibility: hidden !important;
+            opacity: 0 !important;
+            pointer-events: none !important;
+            width: 0 !important;
+            height: 0 !important;
+            overflow: hidden !important;
+          }
+          /* Expanded search flyout on profile pages in full-width mode */
+          body.Profile:not(.Search) ${Selectors.SIDEBAR} form[role="search"]:is(:focus-within, .SearchExpanded) {
+            visibility: visible !important;
+            opacity: 1 !important;
+            pointer-events: auto !important;
+            width: 350px !important;
+            max-width: calc(100vw - 32px) !important;
+            height: auto !important;
+            backdrop-filter: blur(12px) !important;
+          }
+        }
+        `)
+      }
+
+      if (shouldReclaimSidebar && !settings.fullWidthMedia) {
+        cssRules.push(`
+          body${FULL_WIDTH_BODY_PSEUDO} ${Selectors.PRIMARY_COLUMN} ${Selectors.TWEET} > div > div > div:nth-of-type(2) > div:nth-of-type(2) > div[id][aria-labelledby]:not(:empty) {
+            max-width: 504px;
+          }
+        `)
+      }
+      if (settings.removeTimelineBorders) {
+        cssRules.push(`
+        ${Selectors.PRIMARY_COLUMN},
+        ${Selectors.PRIMARY_COLUMN} > div {
+          border-left: none !important;
+          border-right: none !important;
+          border-style: hidden !important;
+        }
+      `)
+      }
+      if (settings.removeTweetBorders) {
+        cssRules.push(`
+        ${Selectors.PRIMARY_COLUMN} [data-testid="cellInnerDiv"],
+        ${Selectors.PRIMARY_COLUMN} [data-testid="cellInnerDiv"] > div,
+        ${Selectors.TWEET} {
+          border-top: none !important;
+          border-bottom: none !important;
+        }
+        ${Selectors.PRIMARY_COLUMN} [data-testid="cellInnerDiv"] [role="separator"],
+        ${Selectors.PRIMARY_COLUMN} section [data-testid="cellInnerDiv"] [role="separator"] {
+          display: none !important;
+        }
+        ${Selectors.PRIMARY_COLUMN} > div > div:empty {
+          background: transparent !important;
+        }
+      `)
+      }
+      if (settings.hideStickyHeader) {
+        cssRules.push(`
+        div[data-testid="TopNavBar"],
+        ${Selectors.DESKTOP_TIMELINE_HEADER} {
+          position: static !important;
+          top: unset !important;
+        }
+      `)
+      }
+      if (settings.centerNavigation) {
+        cssRules.push(`
+        @media only screen and (min-height: 500px) {
+          header[role="banner"] > div > div > div {
+            padding-top: 0 !important;
+          }
+          header[role="banner"] > div > div > div > div:first-child {
+            flex: 1 1 auto !important;
+            display: flex !important;
+            flex-direction: column !important;
+            min-height: 0 !important;
+          }
+          header[role="banner"] > div > div > div > div:first-child > div:has(> nav) {
+            margin-top: auto !important;
+          }
+          ${settings.hideComposeTweet ? `
+          header[role="banner"] > div > div > div > div:first-child > div:has(> nav) {
+            margin-bottom: auto !important;
+          }
+          ` : `
+          header[role="banner"] > div > div > div > div:first-child > :is(div:has(> nav), div:has(> [data-testid="SideNav_NewTweet_Button"])):last-child {
+            margin-bottom: auto !important;
+          }
+          `}
+          header[role="banner"] > div > div > div > div:last-child,
+          header[role="banner"] > div > div > div > *:has([data-testid="SideNav_AccountSwitcher_Button"]) {
+            margin-top: auto !important;
+            margin-bottom: 12px !important;
+            flex-shrink: 0 !important;
+          }
+        }
+      `)
+      }
+      if (settings.showLabels === 'always') {
+        cssRules.push(`
+        @media only screen and (min-width: 988px) {
+          header[role="banner"],
+          header[role="banner"] > div,
+          header[role="banner"] > div > div,
+          header[role="banner"] > div > div > div {
+            width: 275px !important;
+            min-width: 275px !important;
+            max-width: 275px !important;
+            box-sizing: border-box !important;
+            overflow: visible !important;
+          }
+          header[role="banner"] > div > div > div {
+            align-items: stretch !important;
+            padding-left: 8px !important;
+            padding-right: 8px !important;
+            justify-content: space-between !important;
+          }
+
+          /* Logo alignment */
+          header h1 {
+            margin: 0 !important;
+            align-items: flex-start !important;
+            padding-left: 4px !important;
+          }
+
+          /* Nav container & items expanded */
+          ${Selectors.PRIMARY_NAV_DESKTOP} {
+            width: 100% !important;
+            align-items: stretch !important;
+            overflow: visible !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * {
+            width: 100% !important;
+            align-items: stretch !important;
+            display: flex !important;
+            overflow: visible !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * > div {
+            width: 100% !important;
+            min-height: 50px !important;
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            padding: 0 16px 0 12px !important;
+            border-radius: 9999px !important;
+            box-sizing: border-box !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * > div > div:first-child {
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: 26px !important;
+            min-width: 26px !important;
+            flex-shrink: 0 !important;
+          }
+
+          /* Nav label styling (native & extension) */
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * > div > div + div:last-child,
+          ${Selectors.PRIMARY_NAV_DESKTOP} > :is(a, button) div[dir]:not([aria-live]),
+          .cpft-nav-label-container {
+            display: inline-flex !important;
+            align-items: center !important;
+            opacity: 1 !important;
+            max-width: none !important;
+            width: auto !important;
+            margin-left: 16px !important;
+            margin-right: 16px !important;
+            overflow: visible !important;
+            pointer-events: auto !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * > div > div + div:last-child span,
+          ${Selectors.PRIMARY_NAV_DESKTOP} > :is(a, button) div[dir]:not([aria-live]) span,
+          .cpft-nav-label {
+            font-size: 20px !important;
+            font-weight: 400 !important;
+            color: var(--cpft-text-primary) !important;
+            white-space: nowrap !important;
+            line-height: 24px !important;
+            display: inline-block !important;
+            overflow: visible !important;
+          }
+
+          /* Tweet button full width */
+          header[role="banner"] > div > div > div > div:has([data-testid="SideNav_NewTweet_Button"]),
+          header[role="banner"] > div > div > div > *:has([data-testid="SideNav_NewTweet_Button"]) {
+            align-items: stretch !important;
+            width: 100% !important;
+            margin: 16px 0 4px 0 !important;
+            overflow: visible !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"] {
+            width: 100% !important;
+            min-width: 100% !important;
+            max-width: 100% !important;
+            min-height: 52px !important;
+            height: 52px !important;
+            padding: 0 32px !important;
+            border-radius: 9999px !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            box-sizing: border-box !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"] > div {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: 100% !important;
+            height: 100% !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"] span,
+          [data-testid="SideNav_NewTweet_Button"] .cpft-tweet-label {
+            display: inline-flex !important;
+            opacity: 1 !important;
+            max-width: none !important;
+            margin: 0 !important;
+            overflow: visible !important;
+            white-space: nowrap !important;
+            font-weight: 700 !important;
+            font-size: 17px !important;
+            line-height: 20px !important;
+            color: inherit !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"]:has(span:not(:empty)) svg {
+            display: none !important;
+          }
+
+          /* Account switcher expanded */
+          header[role="banner"] > div > div > div > div:last-child,
+          header[role="banner"] > div > div > div > *:has([data-testid="SideNav_AccountSwitcher_Button"]) {
+            align-items: stretch !important;
+            width: 100% !important;
+            margin-top: 12px;
+            margin-bottom: 12px !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+            overflow: visible !important;
+          }
+          [data-testid="SideNav_AccountSwitcher_Button"] {
+            width: 100% !important;
+            min-width: 100% !important;
+            max-width: 100% !important;
+            min-height: 64px !important;
+            padding: 12px !important;
+            border-radius: 9999px !important;
+            display: inline-flex !important;
+            flex-direction: row !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            box-sizing: border-box !important;
+          }
+          [data-testid="SideNav_AccountSwitcher_Button"] > div:first-child {
+            flex-shrink: 0 !important;
+            width: 40px !important;
+            height: 40px !important;
+          }
+          [data-testid="SideNav_AccountSwitcher_Button"] > div:not(:first-child):not(.cpft-account-label-container) {
+            display: inline-flex !important;
+            opacity: 1 !important;
+            max-width: none !important;
+            flex-grow: 1 !important;
+            margin-left: 12px !important;
+            overflow: visible !important;
+          }
+          .cpft-account-label-container {
+            display: inline-flex !important;
+            flex-direction: row !important;
+            align-items: center !important;
+            justify-content: space-between !important;
+            flex-grow: 1 !important;
+            margin-left: 12px !important;
+            min-width: 0 !important;
+          }
+          .cpft-account-names {
+            display: flex !important;
+            flex-direction: column !important;
+            justify-content: center !important;
+            min-width: 0 !important;
+            text-align: left !important;
+          }
+          .cpft-account-name {
+            font-weight: 700 !important;
+            font-size: 15px !important;
+            line-height: 20px !important;
+            color: var(--cpft-text-primary) !important;
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+            white-space: nowrap !important;
+          }
+          .cpft-account-handle {
+            font-size: 15px !important;
+            line-height: 20px !important;
+            color: rgb(113, 118, 123) !important;
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+            white-space: nowrap !important;
+          }
+          .cpft-account-more {
+            display: flex !important;
+            align-items: center !important;
+            margin-left: auto !important;
+            color: var(--cpft-text-primary) !important;
+          }
+          .cpft-account-more svg {
+            width: 18px !important;
+            height: 18px !important;
+            fill: currentColor !important;
+          }
+        }
+      `)
+      } else if (settings.showLabels === 'hover') {
+        cssRules.push(`
+        @media only screen and (min-width: 988px) {
+          header[role="banner"],
+          header[role="banner"] > div,
+          header[role="banner"] > div > div,
+          header[role="banner"] > div > div > div {
+            width: 68px !important;
+            min-width: 68px !important;
+            max-width: 68px !important;
+            align-items: flex-start !important;
+            box-sizing: border-box !important;
+            overflow: visible !important;
+          }
+          header[role="banner"] > div > div > div {
+            padding-left: 9px !important;
+            padding-right: 9px !important;
+          }
+
+          /* Logo */
+          header h1 {
+            margin: 0 !important;
+            align-items: flex-start !important;
+          }
+          header h1 a {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: 50px !important;
+            height: 50px !important;
+          }
+          header h1 a > div {
+            width: 50px !important;
+            height: 50px !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            padding: 0 !important;
+          }
+
+          /* Nav items compact default state */
+          ${Selectors.PRIMARY_NAV_DESKTOP} {
+            width: 50px !important;
+            align-items: flex-start !important;
+            overflow: visible !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * {
+            overflow: visible !important;
+            width: 50px !important;
+            min-width: 50px !important;
+            align-items: flex-start !important;
+            justify-content: flex-start !important;
+            display: flex !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * > div {
+            width: 50px !important;
+            min-width: 50px !important;
+            height: 50px !important;
+            min-height: 50px !important;
+            padding: 0 !important;
+            position: relative !important;
+            z-index: 10 !important;
+            overflow: visible !important;
+            display: inline-flex !important;
+            flex-direction: row !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            border-radius: 9999px !important;
+            box-sizing: border-box !important;
+            transition: background-color 0.2s ease, box-shadow 0.2s ease !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * > div > div:first-child {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: 50px !important;
+            min-width: 50px !important;
+            height: 50px !important;
+            flex-shrink: 0 !important;
+          }
+
+          /* Unhovered labels hidden smoothly */
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * > div > div + div:last-child,
+          ${Selectors.PRIMARY_NAV_DESKTOP} > :is(a, button) div[dir]:not([aria-live]),
+          .cpft-nav-label-container {
+            display: inline-flex !important;
+            opacity: 0 !important;
+            max-width: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: hidden !important;
+            white-space: nowrap !important;
+            pointer-events: none !important;
+            transition: opacity 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), max-width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), margin-right 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+          }
+
+          /* Floating hover pill styling with blur and shadow */
+          ${Selectors.PRIMARY_NAV_DESKTOP} > *:is(:hover, :focus-within) > div {
+            width: max-content !important;
+            min-width: 50px !important;
+            max-width: none !important;
+            position: relative !important;
+            z-index: 99999 !important;
+            overflow: visible !important;
+            backdrop-filter: blur(16px) !important;
+            -webkit-backdrop-filter: blur(16px) !important;
+            background-color: var(--cpft-hover-bg, rgba(239, 243, 244, 0.15)) !important;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5) !important;
+          }
+
+          /* Hovered label reveals floating over timeline */
+          ${Selectors.PRIMARY_NAV_DESKTOP} > *:is(:hover, :focus-within) > div > div + div:last-child,
+          ${Selectors.PRIMARY_NAV_DESKTOP} > :is(a, button):is(:hover, :focus-visible, :focus-within) div[dir]:not([aria-live]),
+          ${Selectors.PRIMARY_NAV_DESKTOP} > *:is(:hover, :focus-within) .cpft-nav-label-container {
+            opacity: 1 !important;
+            max-width: 300px !important;
+            width: auto !important;
+            margin-left: 4px !important;
+            margin-right: 20px !important;
+            overflow: visible !important;
+            pointer-events: auto !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > *:is(:hover, :focus-within) span,
+          ${Selectors.PRIMARY_NAV_DESKTOP} > *:is(:hover, :focus-within) .cpft-nav-label {
+            font-size: 19px !important;
+            font-weight: 500 !important;
+            color: var(--cpft-text-primary) !important;
+            white-space: nowrap !important;
+            display: inline-block !important;
+          }
+
+          /* Tweet button hover */
+          header[role="banner"] div:has(> [data-testid="SideNav_NewTweet_Button"]) {
+            width: 50px !important;
+            min-width: 50px !important;
+            max-width: 50px !important;
+            align-items: flex-start !important;
+            justify-content: flex-start !important;
+            overflow: visible !important;
+            display: flex !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"] {
+            width: 50px !important;
+            height: 50px !important;
+            min-width: 50px !important;
+            min-height: 50px !important;
+            max-width: 50px !important;
+            padding: 0 !important;
+            border-radius: 9999px !important;
+            margin: 8px 0 !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            box-sizing: border-box !important;
+            position: relative !important;
+            z-index: 10 !important;
+            overflow: visible !important;
+            transition: width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), max-width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s ease, filter 0.2s ease !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"] > div {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            width: 100% !important;
+            height: 100% !important;
+            overflow: visible !important;
+            box-sizing: border-box !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"] svg {
+            display: inline-block !important;
+            width: 24px !important;
+            height: 24px !important;
+            margin-left: 13px !important;
+            margin-right: 13px !important;
+            flex-shrink: 0 !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"]:not(:has(svg)) > div::before {
+            content: '' !important;
+            display: inline-block !important;
+            width: 24px !important;
+            height: 24px !important;
+            margin-left: 13px !important;
+            margin-right: 13px !important;
+            flex-shrink: 0 !important;
+            background-color: currentColor !important;
+            -webkit-mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M23 3c-6.62-.1-10.38 2.421-13.05 6.03C7.29 12.61 6 17.331 6 22h2c0-1.007.07-2.012.19-3H12c4.1 0 7.48-3.082 7.94-7.054C22.79 10.147 23.17 6.359 23 3zm-7 8h-1.5v2H16c.63-.016 1.2-.08 1.72-.188C16.95 15.24 14.68 17 12 17H8.55c.57-2.512 1.57-4.851 3-6.78 2.16-2.912 5.29-4.911 9.45-5.187C20.95 8.079 19.9 11 16 11zM4 9V6H1V4h3V1h2v3h3v2H6v3H4z'/%3E%3C/svg%3E") no-repeat center / contain !important;
+            mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M23 3c-6.62-.1-10.38 2.421-13.05 6.03C7.29 12.61 6 17.331 6 22h2c0-1.007.07-2.012.19-3H12c4.1 0 7.48-3.082 7.94-7.054C22.79 10.147 23.17 6.359 23 3zm-7 8h-1.5v2H16c.63-.016 1.2-.08 1.72-.188C16.95 15.24 14.68 17 12 17H8.55c.57-2.512 1.57-4.851 3-6.78 2.16-2.912 5.29-4.911 9.45-5.187C20.95 8.079 19.9 11 16 11zM4 9V6H1V4h3V1h2v3h3v2H6v3H4z'/%3E%3C/svg%3E") no-repeat center / contain !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"] span,
+          [data-testid="SideNav_NewTweet_Button"] .cpft-tweet-label {
+            display: inline-flex !important;
+            opacity: 0 !important;
+            max-width: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: hidden !important;
+            white-space: nowrap !important;
+            pointer-events: none !important;
+            transition: opacity 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), max-width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"]:hover {
+            filter: brightness(1.08) !important;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5) !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"]:is(:hover, :focus-within) {
+            width: max-content !important;
+            min-width: 50px !important;
+            max-width: 180px !important;
+            padding: 0 20px 0 0 !important;
+            position: relative !important;
+            z-index: 99999 !important;
+            justify-content: flex-start !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"]:is(:hover, :focus-within) svg,
+          [data-testid="SideNav_NewTweet_Button"]:is(:hover, :focus-within):not(:has(svg)) > div::before {
+            margin-left: 13px !important;
+            margin-right: 12px !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"]:is(:hover, :focus-within) span,
+          [data-testid="SideNav_NewTweet_Button"]:is(:hover, :focus-within) .cpft-tweet-label {
+            opacity: 1 !important;
+            max-width: 120px !important;
+            margin: 0 !important;
+            margin-right: 4px !important;
+            white-space: nowrap !important;
+            display: inline-block !important;
+            overflow: visible !important;
+            font-weight: 700 !important;
+            font-size: 15px !important;
+            color: inherit !important;
+            pointer-events: auto !important;
+          }
+
+          /* Account switcher hover */
+          header[role="banner"] > div > div > div > div:last-child,
+          header[role="banner"] > div > div > div > *:has([data-testid="SideNav_AccountSwitcher_Button"]) {
+            align-items: flex-start !important;
+            width: 50px !important;
+            overflow: visible !important;
+          }
+          [data-testid="SideNav_AccountSwitcher_Button"] {
+            width: 50px !important;
+            height: 50px !important;
+            min-width: 50px !important;
+            min-height: 50px !important;
+            max-width: 50px !important;
+            padding: 0 !important;
+            border-radius: 9999px !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            position: relative !important;
+            z-index: 10 !important;
+            box-sizing: border-box !important;
+            transition: width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), max-width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+          }
+          [data-testid="SideNav_AccountSwitcher_Button"] > div:first-child {
+            width: 40px !important;
+            height: 40px !important;
+            min-width: 40px !important;
+            margin-left: 5px !important;
+            flex-shrink: 0 !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+          }
+          [data-testid="SideNav_AccountSwitcher_Button"] > div:not(:first-child),
+          .cpft-account-label-container {
+            display: inline-flex !important;
+            opacity: 0 !important;
+            max-width: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: hidden !important;
+            white-space: nowrap !important;
+            pointer-events: none !important;
+            transition: opacity 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), max-width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), margin-left 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+          }
+          [data-testid="SideNav_AccountSwitcher_Button"]:is(:hover, :focus-within) {
+            width: max-content !important;
+            min-width: 50px !important;
+            max-width: 275px !important;
+            padding: 0 16px 0 0 !important;
+            position: relative !important;
+            z-index: 99999 !important;
+            justify-content: flex-start !important;
+            backdrop-filter: blur(16px) !important;
+            -webkit-backdrop-filter: blur(16px) !important;
+            background-color: var(--cpft-hover-bg, rgba(239, 243, 244, 0.15)) !important;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5) !important;
+          }
+          [data-testid="SideNav_AccountSwitcher_Button"]:is(:hover, :focus-within) > div:not(:first-child),
+          [data-testid="SideNav_AccountSwitcher_Button"]:is(:hover, :focus-within) .cpft-account-label-container {
+            opacity: 1 !important;
+            max-width: 220px !important;
+            margin-left: 10px !important;
+            overflow: visible !important;
+            pointer-events: auto !important;
+          }
+          .cpft-account-names {
+            display: flex !important;
+            flex-direction: column !important;
+            justify-content: center !important;
+            min-width: 0 !important;
+            text-align: left !important;
+          }
+          .cpft-account-name {
+            font-weight: 700 !important;
+            font-size: 15px !important;
+            line-height: 20px !important;
+            color: var(--cpft-text-primary) !important;
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+            white-space: nowrap !important;
+          }
+          .cpft-account-handle {
+            font-size: 15px !important;
+            line-height: 20px !important;
+            color: rgb(113, 118, 123) !important;
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+            white-space: nowrap !important;
+          }
+          .cpft-account-more {
+            display: flex !important;
+            align-items: center !important;
+            margin-left: 12px !important;
+            color: var(--cpft-text-primary) !important;
+          }
+          .cpft-account-more svg {
+            width: 18px !important;
+            height: 18px !important;
+            fill: currentColor !important;
+          }
+        }
+      `)
+      } else {
+        cssRules.push(`
+        @media only screen and (min-width: 988px) {
+          header[role="banner"],
+          header[role="banner"] > div,
+          header[role="banner"] > div > div,
+          header[role="banner"] > div > div > div {
+            width: 68px !important;
+            min-width: 68px !important;
+            max-width: 68px !important;
+            align-items: flex-start !important;
+            box-sizing: border-box !important;
+            overflow: visible !important;
+          }
+          header[role="banner"] > div > div > div {
+            padding-left: 9px !important;
+            padding-right: 9px !important;
+          }
+
+          /* Single vertical centerline alignment */
+          header h1 {
+            margin: 0 !important;
+            align-items: flex-start !important;
+          }
+          header h1 a {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: 50px !important;
+            height: 50px !important;
+          }
+          header h1 a > div {
+            width: 50px !important;
+            height: 50px !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            padding: 0 !important;
+          }
+
+          ${Selectors.PRIMARY_NAV_DESKTOP} {
+            width: 50px !important;
+            align-items: flex-start !important;
+            overflow: visible !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * {
+            width: 50px !important;
+            align-items: flex-start !important;
+            overflow: visible !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * > div > div + div:last-child,
+          ${Selectors.PRIMARY_NAV_DESKTOP} > :is(a, button) div[dir]:not([aria-live]),
+          .cpft-nav-label-container,
+          [data-testid="SideNav_AccountSwitcher_Button"] > div:not(:first-child),
+          .cpft-account-label-container {
+            display: none !important;
+          }
+
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * > div {
+            width: 50px !important;
+            height: 50px !important;
+            min-width: 50px !important;
+            min-height: 50px !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            border-radius: 9999px !important;
+            box-sizing: border-box !important;
+            padding: 0 !important;
+          }
+          ${Selectors.PRIMARY_NAV_DESKTOP} > * > div > div:first-child {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: 50px !important;
+            height: 50px !important;
+          }
+
+          header[role="banner"] > div > div > div > div:has([data-testid="SideNav_NewTweet_Button"]),
+          header[role="banner"] > div > div > div > *:has([data-testid="SideNav_NewTweet_Button"]),
+          header[role="banner"] > div > div > div > div:last-child,
+          header[role="banner"] > div > div > div > *:has([data-testid="SideNav_AccountSwitcher_Button"]) {
+            align-items: flex-start !important;
+            width: 50px !important;
+            overflow: visible !important;
+          }
+
+          [data-testid="SideNav_AccountSwitcher_Button"] {
+            width: 50px !important;
+            height: 50px !important;
+            min-width: 50px !important;
+            min-height: 50px !important;
+            padding: 0 !important;
+            border-radius: 9999px !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            box-sizing: border-box !important;
+          }
+
+          [data-testid="SideNav_NewTweet_Button"] {
+            width: 50px !important;
+            height: 50px !important;
+            min-width: 50px !important;
+            min-height: 50px !important;
+            max-width: 50px !important;
+            padding: 0 !important;
+            border-radius: 9999px !important;
+            margin: 8px 0 !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            box-sizing: border-box !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"] > div {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: 100% !important;
+            height: 100% !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"] span,
+          [data-testid="SideNav_NewTweet_Button"] .cpft-tweet-label {
+            display: none !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"] svg {
+            display: inline-block !important;
+          }
+          [data-testid="SideNav_NewTweet_Button"]:not(:has(svg)) > div::before {
+            content: '' !important;
+            display: inline-block !important;
+            width: 22px !important;
+            height: 22px !important;
+            background-color: currentColor !important;
+            -webkit-mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M23 3c-6.62-.1-10.38 2.421-13.05 6.03C7.29 12.61 6 17.331 6 22h2c0-1.007.07-2.012.19-3H12c4.1 0 7.48-3.082 7.94-7.054C22.79 10.147 23.17 6.359 23 3zm-7 8h-1.5v2H16c.63-.016 1.2-.08 1.72-.188C16.95 15.24 14.68 17 12 17H8.55c.57-2.512 1.57-4.851 3-6.78 2.16-2.912 5.29-4.911 9.45-5.187C20.95 8.079 19.9 11 16 11zM4 9V6H1V4h3V1h2v3h3v2H6v3H4z'/%3E%3C/svg%3E") no-repeat center / contain !important;
+            mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M23 3c-6.62-.1-10.38 2.421-13.05 6.03C7.29 12.61 6 17.331 6 22h2c0-1.007.07-2.012.19-3H12c4.1 0 7.48-3.082 7.94-7.054C22.79 10.147 23.17 6.359 23 3zm-7 8h-1.5v2H16c.63-.016 1.2-.08 1.72-.188C16.95 15.24 14.68 17 12 17H8.55c.57-2.512 1.57-4.851 3-6.78 2.16-2.912 5.29-4.911 9.45-5.187C20.95 8.079 19.9 11 16 11zM4 9V6H1V4h3V1h2v3h3v2H6v3H4z'/%3E%3C/svg%3E") no-repeat center / contain !important;
+          }
+        }
+      `)
       }
       if (settings.hideAccountSwitcher) {
         cssRules.push(`
@@ -10666,6 +12779,44 @@ const configureThemeCss = (() => {
         user-select: text;
         white-space: pre-wrap;
       }
+      .cpft_universal_search_action {
+        display: flex !important;
+        align-items: center !important;
+        margin-inline-start: auto !important;
+        margin-inline-end: 8px !important;
+        flex-shrink: 0 !important;
+      }
+      .cpft_universal_search_btn {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        width: 34px !important;
+        height: 34px !important;
+        min-width: 34px !important;
+        border-radius: 9999px !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        cursor: pointer !important;
+        outline: none !important;
+        border: 1px solid rgba(29, 155, 240, 0.45) !important;
+        background-color: rgba(29, 155, 240, 0.08) !important;
+        color: rgb(29, 155, 240) !important;
+        transition: background-color 0.2s, border-color 0.2s, transform 0.15s !important;
+      }
+      .cpft_universal_search_btn:hover {
+        background-color: rgba(29, 155, 240, 0.18) !important;
+        border-color: rgb(29, 155, 240) !important;
+        transform: scale(1.05) !important;
+      }
+      .cpft_universal_search_btn:focus-visible {
+        outline: 2px solid rgb(29, 155, 240) !important;
+        outline-offset: 2px !important;
+      }
+      .cpft_universal_search_icon {
+        width: 17px !important;
+        height: 17px !important;
+        fill: currentColor !important;
+      }
       .cpft_download_action {
         display: flex;
         align-items: center;
@@ -11154,6 +13305,10 @@ function getVerifiedType($svg) {
  */
 function handlePopup($popup) {
   let result = {tookAction: false, onPopupClosed: null}
+
+  if (settings.openSelectedLinksInNewTab) {
+    checkVideoContextMenu($popup)
+  }
 
   // Automatically close the Premium sign up popup
   if (desktop && settings.hidePremiumUpsells && location.pathname === '/i/premium_sign_up') {
@@ -11671,6 +13826,9 @@ function onIndividualTweetTimelineChange($timeline, seen, options) {
         addDownloadButton($tweet)
         processTweetTranslation($tweet)
         processTweetMediaCarousel(/** @type {HTMLElement} */ ($tweet))
+        if (settings.autoExpandCaptions) {
+          expandTweetCaptions(/** @type {HTMLElement} */ ($tweet))
+        }
       }
     }
     else {
@@ -11974,6 +14132,9 @@ function onTimelineChange($timeline, page, seen, options = {}) {
         addDownloadButton($tweet)
         processTweetTranslation($tweet)
         processTweetMediaCarousel(/** @type {HTMLElement} */ ($tweet))
+        if (settings.autoExpandCaptions) {
+          expandTweetCaptions(/** @type {HTMLElement} */ ($tweet))
+        }
       }
     }
     else if (isOnNotificationsTimeline) {
@@ -12995,6 +15156,9 @@ async function tweakFocusedTweet($focusedTweet, options) {
   addDownloadButton($focusedTweet)
   processTweetTranslation($focusedTweet)
   processTweetMediaCarousel(/** @type {HTMLElement} */ ($focusedTweet))
+  if (settings.autoExpandCaptions) {
+    expandTweetCaptions(/** @type {HTMLElement} */ ($focusedTweet))
+  }
 }
 
 async function tweakFollowListPage() {
@@ -13322,6 +15486,10 @@ async function tweakProfilePage() {
     name: 'initial profile content',
   })
   if (!$initialContent) return
+
+  if (desktop) {
+    setupProfileHeaderSearch()
+  }
 
   if (settings.premiumBlueChecks != 'ignore') {
     processBlueChecks($initialContent)
@@ -13745,6 +15913,8 @@ async function main({processImmediately = false} = {}) {
       observeReactNativeStylesheet()
       patchHistory()
       interceptMediaButton()
+      setupCollapsibleSearch()
+      setupOpenSelectedLinksInNewTab()
       if (desktop) {
         fontSize = $html.style.fontSize
         if (!fontSize) {
@@ -13764,6 +15934,12 @@ async function main({processImmediately = false} = {}) {
       configureVideoLooping(preventVideoReplay)
       observePopups()
       observeSideNavItems()
+
+      if (settings.autoExpandCaptions) {
+        for (let $tweet of document.querySelectorAll(Selectors.TWEET)) {
+          expandTweetCaptions(/** @type {HTMLElement} */ ($tweet))
+        }
+      }
 
       // Start taking action on page changes
       observingPageChanges = true
@@ -13817,6 +15993,10 @@ function onDisabled() {
   document.querySelector('#cpftSeparatedTweetsTab')?.remove()
   document.querySelectorAll('.cpft_menu_item').forEach(el => el.remove())
   document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+  document.querySelectorAll('.cpft_universal_search_action').forEach(el => el.remove())
+  document.querySelectorAll('.cpft-nav-label-container, .cpft-tweet-label, .cpft-account-label-container').forEach(el => el.remove())
+  document.querySelectorAll('[data-cpft-menu-item="open-video-in-new-tab"]').forEach(el => el.remove())
+  teardownAutoExpandCaptions()
 }
 
 /**
@@ -13945,6 +16125,30 @@ function onSettingsChanged(changedSettings = new Set()) {
     document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
       processTweetMediaCarousel(/** @type {HTMLElement} */ ($tw))
     })
+  }
+
+  if (changedSettings.has('showLabels')) {
+    syncNavLabels()
+  }
+  if (changedSettings.has('autoExpandCaptions')) {
+    if (settings.autoExpandCaptions) {
+      document.querySelectorAll(Selectors.TWEET).forEach(($tw) => {
+        expandTweetCaptions(/** @type {HTMLElement} */ ($tw))
+      })
+    } else {
+      teardownAutoExpandCaptions()
+    }
+  }
+  if (changedSettings.has('openSelectedLinksInNewTab') && !settings.openSelectedLinksInNewTab) {
+    document.querySelectorAll('[data-cpft-menu-item="open-video-in-new-tab"]').forEach((el) => el.remove())
+  }
+  if (changedSettings.has('timelineWidth') || changedSettings.has('fullWidthContent')) {
+    let isFullWidth = isFullWidthTimeline()
+    if (!isFullWidth) {
+      document.querySelectorAll('.cpft_universal_search_action').forEach((el) => el.remove())
+    } else if (isOnProfilePage()) {
+      setupProfileHeaderSearch()
+    }
   }
 
   // Only re-process the current page if navigation wasn't already triggered
@@ -15630,6 +17834,44 @@ const configureCss = (() => {
         user-select: text;
         white-space: pre-wrap;
       }
+      .cpft_universal_search_action {
+        display: flex !important;
+        align-items: center !important;
+        margin-inline-start: auto !important;
+        margin-inline-end: 8px !important;
+        flex-shrink: 0 !important;
+      }
+      .cpft_universal_search_btn {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        width: 34px !important;
+        height: 34px !important;
+        min-width: 34px !important;
+        border-radius: 9999px !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        cursor: pointer !important;
+        outline: none !important;
+        border: 1px solid rgba(29, 155, 240, 0.45) !important;
+        background-color: rgba(29, 155, 240, 0.08) !important;
+        color: rgb(29, 155, 240) !important;
+        transition: background-color 0.2s, border-color 0.2s, transform 0.15s !important;
+      }
+      .cpft_universal_search_btn:hover {
+        background-color: rgba(29, 155, 240, 0.18) !important;
+        border-color: rgb(29, 155, 240) !important;
+        transform: scale(1.05) !important;
+      }
+      .cpft_universal_search_btn:focus-visible {
+        outline: 2px solid rgb(29, 155, 240) !important;
+        outline-offset: 2px !important;
+      }
+      .cpft_universal_search_icon {
+        width: 17px !important;
+        height: 17px !important;
+        fill: currentColor !important;
+      }
       .cpft_download_action {
         display: flex;
         align-items: center;
@@ -15778,7 +18020,7 @@ const configureCss = (() => {
     }
 
     let fullWidthPages = ':is(.HomeTimeline, .List, .Community, .Profile, .History, .Tweet, .Notifications)'
-    if (desktop && settings.fullWidthContent) {
+    if (desktop && isFullWidthTimeline()) {
       let main = `body${fullWidthPages} main`
       let grid = `body${fullWidthPages} div:has(> main)`
       // Timelines and their loading skeletons share this width token
@@ -15800,6 +18042,34 @@ const configureCss = (() => {
           }
         `)
       }
+    }
+
+    if (settings.removeTimelineBorders) {
+      cssRules.push(`
+        body${fullWidthPages} main,
+        body${fullWidthPages} main > div {
+          border-left: none !important;
+          border-right: none !important;
+        }
+      `)
+    }
+
+    if (settings.removeTweetBorders) {
+      cssRules.push(`
+        [id^="urt:"] > ul > li[data-index] {
+          border-top: none !important;
+          border-bottom: none !important;
+        }
+      `)
+    }
+
+    if (settings.hideStickyHeader) {
+      cssRules.push(`
+        header[data-page-header] {
+          position: static !important;
+          top: unset !important;
+        }
+      `)
     }
 
     if (settings.dropdownMenuFontWeight) {
@@ -15922,7 +18192,7 @@ const configureCss = (() => {
     if (desktop && settings.hideExploreNav) {
       // Resize can empty the sidebar, and navigation can remove it
       let sidebar = settings.hideExploreNavWithSidebar
-        ? `body${settings.fullWidthContent ? `:not(${fullWidthPages})` : ''}:has(> div > div > main + aside > *) `
+        ? `body${isFullWidthTimeline() ? `:not(${fullWidthPages})` : ''}:has(> div > div > main + aside > *) `
         : ''
       hideCssSelectors.push(`${sidebar}${navItems}[href="/explore"]`)
     }
@@ -16639,6 +18909,9 @@ function createIndividualTweetTimelineProcessor(tweetPath = currentPagePath) {
         addDownloadButton($tweet)
         processTweetTranslation($tweet)
         processTweetMediaCarousel(/** @type {HTMLElement} */ ($tweet))
+        if (settings.autoExpandCaptions) {
+          expandTweetCaptions(/** @type {HTMLElement} */ ($tweet))
+        }
       }
     }
   }
@@ -17364,6 +19637,9 @@ function tweakFocusedTweet($focused, tweetPath, readState) {
   addDownloadButton($focused)
   processTweetTranslation($focused)
   processTweetMediaCarousel(/** @type {HTMLElement} */ ($focused))
+  if (settings.autoExpandCaptions) {
+    expandTweetCaptions(/** @type {HTMLElement} */ ($focused))
+  }
   let cleanupLocation = null
   if (settings.addFocusedTweetAccountLocation) {
     let $time = $focused.querySelector(`a[href="${tweetPath}"][data-base-ui-tooltip-trigger]`)
@@ -17745,6 +20021,10 @@ function onDebugChanged() {
 
 function onDisabled() {
   document.querySelectorAll('.cpft_download_action').forEach(el => el.remove())
+  document.querySelectorAll('.cpft_universal_search_action').forEach(el => el.remove())
+  document.querySelectorAll('.cpft-nav-label-container, .cpft-tweet-label, .cpft-account-label-container').forEach(el => el.remove())
+  document.querySelectorAll('[data-cpft-menu-item="open-video-in-new-tab"]').forEach(el => el.remove())
+  teardownAutoExpandCaptions()
   configureTitleSetter()
   configureVideoLooping()
   configureFastBlock()
@@ -17835,6 +20115,18 @@ function onSettingsChanged(changedSettings = new Set()) {
     document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
       processTweetMediaCarousel(/** @type {HTMLElement} */ ($tw))
     })
+  }
+  if (changedSettings.has('autoExpandCaptions')) {
+    if (settings.autoExpandCaptions) {
+      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
+        expandTweetCaptions(/** @type {HTMLElement} */ ($tw))
+      })
+    } else {
+      teardownAutoExpandCaptions()
+    }
+  }
+  if (changedSettings.has('openSelectedLinksInNewTab') && !settings.openSelectedLinksInNewTab) {
+    document.querySelectorAll('[data-cpft-menu-item="open-video-in-new-tab"]').forEach((el) => el.remove())
   }
   observeOverlays.refresh()
 }

@@ -80,9 +80,8 @@ async function migrateUserSettingsToSettingsObject() {
       rename: 'themeFollowButtons',
       convert: (value) => value === 'themed',
     },
-    timelineWidth: {
-      rename: 'fullWidthContent',
-      convert: (value) => Boolean(value && value !== 'default'),
+    transparentSearch: {
+      rename: 'collapsibleSearch',
     },
   }
   for (const [key, value] of Object.entries(storedConfig)) {
@@ -102,6 +101,19 @@ async function migrateUserSettingsToSettingsObject() {
     } else if (Object.hasOwn(DEFAULT_SETTINGS, key)) {
       if (!Object.hasOwn(existingSettings, key)) settings[key] = value
     }
+  }
+
+  // Synchronize legacy timelineWidth / fullWidthContent
+  if (storedConfig.timelineWidth !== undefined) {
+    if (!Object.hasOwn(existingSettings, 'timelineWidth')) {
+      settings.timelineWidth = storedConfig.timelineWidth
+    }
+    if (!Object.hasOwn(existingSettings, 'fullWidthContent')) {
+      settings.fullWidthContent =
+        storedConfig.timelineWidth === 'full' || Boolean(storedConfig.fullWidthContent)
+    }
+  } else if (storedConfig.fullWidthContent && !Object.hasOwn(existingSettings, 'timelineWidth')) {
+    settings.timelineWidth = 'full'
   }
 
   // Normalize legacy media view configurations

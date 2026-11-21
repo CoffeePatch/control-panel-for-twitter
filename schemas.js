@@ -137,6 +137,9 @@ export const currentSettingsSchema = {
   downloadIconPosition: oneOf(['left', 'right']),
   // Desktop only
   addUserHoverCardAccountLocation: boolean(),
+  autoExpandCaptions: boolean(),
+  centerNavigation: boolean(),
+  collapsibleSearch: boolean(),
   fullWidthContent: boolean(),
   fullWidthMedia: boolean(),
   hideAccountSwitcher: boolean(),
@@ -145,13 +148,20 @@ export const currentSettingsSchema = {
   hideExploreNavWithSidebar: boolean(),
   hideLiveBroadcasts: boolean(),
   hideSidebarContent: boolean(),
+  hideStickyHeader: boolean(),
   hideSuggestedFollows: boolean(),
   hideTimelineTweetBox: boolean(),
   hideTodaysNews: boolean(),
   hideWhatsHappening: boolean(),
   navBaseFontSize: boolean(),
   navDensity: oneOf(['default', 'comfortable', 'compact']),
+  openSelectedLinksInNewTab: boolean(),
+  removeTimelineBorders: boolean(),
+  removeTweetBorders: boolean(),
+  showLabels: oneOf(['always', 'hover', 'never']),
   showRelevantPeople: boolean(),
+  timelineAlignment: oneOf(['default', 'left', 'center', 'right']),
+  timelineWidth: oneOf(['default', '650', '700', '750', '800', 'full']),
   // Mobile only
   hideLiveBroadcastBar: boolean(),
   preventNextVideoAutoplay: boolean(),
@@ -193,22 +203,12 @@ export const V4_KEY_MIGRATIONS = {
     rename: 'revertMediaCarousel',
     convert: (value) => !value,
   },
-  timelineWidth: {
-    rename: 'fullWidthContent',
-    convert: (value) => Boolean(value && value !== 'default'),
+  transparentSearch: {
+    rename: 'collapsibleSearch',
   },
 }
 
 export const KNOWN_RETIRED_V4_SETTINGS = new Set([
-  'autoExpandCaptions',
-  'timelineAlignment',
-  'showLabels',
-  'openSelectedLinksInNewTab',
-  'removeTimelineBorders',
-  'removeTweetBorders',
-  'hideStickyHeader',
-  'centerNavigation',
-  'collapsibleSearch',
   'restoreTweetSource',
   'tweakNewLayout',
   'hideToggleNavigation',
@@ -282,6 +282,19 @@ export function convertLegacyBackup(input) {
     } else {
       mappedSettings[key] = value
     }
+  }
+
+  // Handle legacy timelineWidth / fullWidthContent synchronization
+  if (rawSettings.timelineWidth !== undefined) {
+    const allowedTimelineWidths = new Set(['default', '650', '700', '750', '800', 'full'])
+    mappedSettings.timelineWidth = allowedTimelineWidths.has(String(rawSettings.timelineWidth))
+      ? /** @type {import('./types').UserSettings['timelineWidth']} */ (rawSettings.timelineWidth)
+      : 'default'
+    mappedSettings.fullWidthContent =
+      rawSettings.timelineWidth === 'full' || Boolean(rawSettings.fullWidthContent)
+  } else if (rawSettings.fullWidthContent) {
+    mappedSettings.timelineWidth = 'full'
+    mappedSettings.fullWidthContent = true
   }
 
   // Handle legacy mediaView / horizontalMediaCarousel conversions

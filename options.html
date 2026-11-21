@@ -258,6 +258,36 @@
             </section>
           </div>
         </section>
+        <section class="option select desktop">
+          <options-select name="timelineWidth">
+            <option value="default"></option>
+            <option value="650">650px</option>
+            <option value="700">700px</option>
+            <option value="750">750px</option>
+            <option value="800">800px</option>
+            <option value="full" label-key="option_fullWidth"></option>
+          </options-select>
+        </section>
+        <section class="option select desktop">
+          <options-select name="timelineAlignment">
+            <option value="default"></option>
+            <option value="left"></option>
+            <option value="center"></option>
+            <option value="right"></option>
+          </options-select>
+        </section>
+        <section class="option checkbox">
+          <options-toggle name="removeTimelineBorders"></options-toggle>
+        </section>
+        <section class="option checkbox">
+          <options-toggle name="removeTweetBorders"></options-toggle>
+        </section>
+        <section class="option checkbox">
+          <options-toggle name="hideStickyHeader"></options-toggle>
+        </section>
+        <section class="option checkbox desktop">
+          <options-toggle name="collapsibleSearch"></options-toggle>
+        </section>
         <section class="option checkbox">
           <options-toggle name="dontUseChirpFont"></options-toggle>
         </section>
@@ -273,6 +303,16 @@
             <option value="comfortable"></option>
             <option value="compact"></option>
           </options-select>
+        </section>
+        <section class="option select desktop">
+          <options-select name="showLabels">
+            <option value="always"></option>
+            <option value="hover"></option>
+            <option value="never"></option>
+          </options-select>
+        </section>
+        <section class="option checkbox desktop">
+          <options-toggle name="centerNavigation"></options-toggle>
         </section>
         <section class="option checkbox">
           <options-toggle name="dropdownMenuFontWeight"></options-toggle>
@@ -368,6 +408,12 @@
         </section>
         <section class="option checkbox">
           <options-toggle name="unblurSensitiveContent"></options-toggle>
+        </section>
+        <section class="option checkbox">
+          <options-toggle name="autoExpandCaptions"></options-toggle>
+        </section>
+        <section class="option checkbox">
+          <options-toggle name="openSelectedLinksInNewTab" info></options-toggle>
         </section>
         <section class="option checkbox mobile rweb">
           <options-toggle name="preventNextVideoAutoplay" info></options-toggle>

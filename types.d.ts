@@ -173,6 +173,9 @@ export type UserSettings = {
   downloadIconPosition: 'left' | 'right'
   // Desktop only
   addUserHoverCardAccountLocation: boolean
+  autoExpandCaptions: boolean
+  centerNavigation: boolean
+  collapsibleSearch: boolean
   fullWidthContent: boolean
   fullWidthMedia: boolean
   hideAccountSwitcher: boolean
@@ -181,13 +184,21 @@ export type UserSettings = {
   hideExploreNavWithSidebar: boolean
   hideLiveBroadcasts: boolean
   hideSidebarContent: boolean
+  hideSpacesNav: boolean
+  hideStickyHeader: boolean
   hideSuggestedFollows: boolean
   hideTimelineTweetBox: boolean
   hideTodaysNews: boolean
   hideWhatsHappening: boolean
   navBaseFontSize: boolean
   navDensity: 'default' | 'comfortable' | 'compact'
+  openSelectedLinksInNewTab: boolean
+  removeTimelineBorders: boolean
+  removeTweetBorders: boolean
+  showLabels: 'always' | 'hover' | 'never'
   showRelevantPeople: boolean
+  timelineAlignment: 'default' | 'left' | 'center' | 'right'
+  timelineWidth: 'default' | '650' | '700' | '750' | '800' | 'full'
   // Mobile only
   hideLiveBroadcastBar: boolean
   preventNextVideoAutoplay: boolean
@@ -216,6 +227,7 @@ export type LocaleKey =
   | 'LIVE_ON_X'
   | 'MEDIA_VIEWER'
   | 'MUTE_THIS_CONVERSATION'
+  | 'OPEN_VIDEO_IN_NEW_TAB'
   | 'NEW_TWEET'
   | 'POST'
   | 'POST_ALL'

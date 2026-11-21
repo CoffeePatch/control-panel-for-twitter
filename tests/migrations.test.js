@@ -489,16 +489,16 @@ describe('release-based storage migrations', () => {
 
   test.each([
     ['default', false],
-    ['650', true],
-    ['700', true],
-    ['750', true],
-    ['800', true],
+    ['650', false],
+    ['700', false],
+    ['750', false],
+    ['800', false],
     ['full', true],
-  ])('converts timelineWidth=%s to fullWidthContent=%s', async (value, expected) => {
+  ])('migrates timelineWidth=%s and synchronizes fullWidthContent=%s', async (value, expected) => {
     loadStorage({ timelineWidth: value })
     await migrateFrom('4.25.0', '5.0.0')
     expect(browser.storage).toEqual({
-      settings: { fullWidthContent: expected },
+      settings: { timelineWidth: value, fullWidthContent: expected },
     })
   })
 
@@ -585,7 +585,8 @@ describe('release-based storage migrations', () => {
         enableMediaDrag: true,
         revertMediaCarousel: true,
         themeFollowButtons: true,
-        fullWidthContent: true,
+        timelineWidth: '700',
+        fullWidthContent: false,
         hideGrok: true,
         hideProfileHeaderMetrics: true,
         premiumBlueChecks: 'replace',

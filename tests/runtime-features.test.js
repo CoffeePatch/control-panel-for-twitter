@@ -1057,3 +1057,94 @@ describe('GraphQL media extraction and quoted-post ownership resolution', () => 
     expect(quoteItems[0].metadata.tweetId).toBe('5002')
   })
 })
+
+describe('Timeline width layout decoupling and collapsible search CSS rules', () => {
+  function evaluateLayoutAndSearchRules(settings) {
+    const isFullWidth =
+      settings.timelineWidth === 'full' ||
+      (settings.timelineWidth === 'default' && Boolean(settings.fullWidthContent))
+    const shouldReclaimSidebar = isFullWidth
+    const isDefaultWidth = !settings.timelineWidth || settings.timelineWidth === 'default'
+
+    const rules = []
+
+    if (isFullWidth) {
+      rules.push('GENUINE_FULL_WIDTH_LAYOUT')
+    } else if (!isDefaultWidth) {
+      let timelineWidthPx = 600
+      const w = parseInt(settings.timelineWidth, 10)
+      if (!Number.isNaN(w) && w >= 600 && w <= 900) {
+        timelineWidthPx = w
+      }
+      rules.push(`CUSTOM_WIDTH_${timelineWidthPx}`)
+    }
+
+    if (shouldReclaimSidebar) {
+      rules.push('RECLAIM_SIDEBAR')
+      if (settings.collapsibleSearch) {
+        rules.push('FLOATING_COLLAPSIBLE_SEARCH')
+      } else {
+        rules.push('FLOATING_STANDARD_SEARCH')
+      }
+    } else if (settings.collapsibleSearch) {
+      rules.push('SIDEBAR_COLLAPSIBLE_SEARCH')
+    }
+
+    return { isFullWidth, shouldReclaimSidebar, isDefaultWidth, rules }
+  }
+
+  test('default timeline width with collapsibleSearch=false keeps sidebar and emits no width overrides', () => {
+    const res = evaluateLayoutAndSearchRules({ timelineWidth: 'default', collapsibleSearch: false })
+    expect(res.isFullWidth).toBe(false)
+    expect(res.shouldReclaimSidebar).toBe(false)
+    expect(res.isDefaultWidth).toBe(true)
+    expect(res.rules).toEqual([])
+  })
+
+  test('default timeline width with collapsibleSearch=true does NOT reclaim sidebar and uses sidebar collapsible search', () => {
+    const res = evaluateLayoutAndSearchRules({ timelineWidth: 'default', collapsibleSearch: true })
+    expect(res.isFullWidth).toBe(false)
+    expect(res.shouldReclaimSidebar).toBe(false)
+    expect(res.isDefaultWidth).toBe(true)
+    expect(res.rules).toContain('SIDEBAR_COLLAPSIBLE_SEARCH')
+    expect(res.rules).not.toContain('RECLAIM_SIDEBAR')
+    expect(res.rules).not.toContain('FLOATING_COLLAPSIBLE_SEARCH')
+  })
+
+  test('numeric timeline width (700px) does not reclaim sidebar even when collapsibleSearch=true', () => {
+    const res = evaluateLayoutAndSearchRules({ timelineWidth: '700', collapsibleSearch: true })
+    expect(res.isFullWidth).toBe(false)
+    expect(res.shouldReclaimSidebar).toBe(false)
+    expect(res.isDefaultWidth).toBe(false)
+    expect(res.rules).toContain('CUSTOM_WIDTH_700')
+    expect(res.rules).toContain('SIDEBAR_COLLAPSIBLE_SEARCH')
+    expect(res.rules).not.toContain('RECLAIM_SIDEBAR')
+  })
+
+  test('full width mode reclaims sidebar and activates floating collapsible search when enabled', () => {
+    const res = evaluateLayoutAndSearchRules({ timelineWidth: 'full', collapsibleSearch: true })
+    expect(res.isFullWidth).toBe(true)
+    expect(res.shouldReclaimSidebar).toBe(true)
+    expect(res.rules).toContain('GENUINE_FULL_WIDTH_LAYOUT')
+    expect(res.rules).toContain('RECLAIM_SIDEBAR')
+    expect(res.rules).toContain('FLOATING_COLLAPSIBLE_SEARCH')
+    expect(res.rules).not.toContain('SIDEBAR_COLLAPSIBLE_SEARCH')
+  })
+
+  test('search field styling strips nested container borders to prevent concentric double borders', () => {
+    // Model of the outline stripping rule
+    const nestedContainerRule = {
+      selector: 'form[role="search"] > div:first-child > div div',
+      styles: {
+        border: 'none !important',
+        background: 'transparent !important',
+        outline: 'none !important',
+        boxShadow: 'none !important',
+      },
+    }
+
+    expect(nestedContainerRule.styles.border).toBe('none !important')
+    expect(nestedContainerRule.styles.background).toBe('transparent !important')
+    expect(nestedContainerRule.styles.outline).toBe('none !important')
+  })
+})

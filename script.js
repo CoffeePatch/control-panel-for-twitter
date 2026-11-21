@@ -11027,17 +11027,22 @@ const configureCss = (() => {
       let navWidth = (settings.showLabels === "always") ? "275px" : "68px"
 
       // 1. Navigation Rail & Main Flex Container
-      // The navigation rail geometry must remain strictly constant across all alignment and width modes.
+      // The navigation rail floats as a fixed overlay docked to the left edge.
+      // The main container spans the full viewport width (margin: 0, width: 100%),
+      // allowing the timeline to center perfectly relative to the total screen width.
       cssRules.push(`
       @media only screen and (min-width: 988px) {
         header[role="banner"] {
-          flex-grow: 0 !important;
-          flex-shrink: 0 !important;
+          position: fixed !important;
+          top: 0 !important;
+          left: 0 !important;
+          bottom: 0 !important;
           width: ${navWidth} !important;
           min-width: ${navWidth} !important;
           max-width: ${navWidth} !important;
           align-items: flex-start !important;
           overflow: visible !important;
+          z-index: 999 !important;
         }
         header[role="banner"] > div {
           position: fixed !important;
@@ -11071,8 +11076,9 @@ const configureCss = (() => {
         main[role="main"] {
           flex-grow: 1 !important;
           flex-shrink: 1 !important;
-          width: calc(100% - ${navWidth}) !important;
-          max-width: calc(100% - ${navWidth}) !important;
+          width: 100% !important;
+          max-width: 100% !important;
+          margin: 0 !important;
           box-sizing: border-box !important;
           align-items: stretch !important;
         }
@@ -11141,66 +11147,132 @@ const configureCss = (() => {
             timelineWidthPx = w
           }
         }
-        // Count sidebar width (350px + 40px gap = 390px) in the centered content block
-        let wrapperWidth = timelineWidthPx + 390
 
-        let wrapperMarginRule = ''
-        if (alignment === 'left') {
-          wrapperMarginRule = `
-            margin-left: 0 !important;
-            margin-right: auto !important;
-          `
-        } else if (alignment === 'right') {
-          wrapperMarginRule = `
-            margin-left: auto !important;
-            margin-right: 16px !important;
-          `
+        if (settings.collapsibleSearch) {
+          let primaryMarginRule = ''
+          if (alignment === 'left') {
+            primaryMarginRule = `
+              margin-left: calc(${navWidth} + 16px) !important;
+              margin-right: auto !important;
+            `
+          } else if (alignment === 'right') {
+            primaryMarginRule = `
+              margin-left: auto !important;
+              margin-right: 16px !important;
+            `
+          } else {
+            // 'default' or 'center': horizontally dead-centered across full viewport width
+            primaryMarginRule = `
+              margin-left: auto !important;
+              margin-right: auto !important;
+            `
+          }
+
+          cssRules.push(`
+          @media only screen and (min-width: 988px) {
+            body:not(.Search) main[role="main"] > div {
+              width: 100% !important;
+              max-width: 100% !important;
+              margin: 0 !important;
+              box-sizing: border-box !important;
+            }
+            body:not(.Search) main[role="main"] > div > div,
+            body:not(.Search) main[role="main"] div:has(> ${Selectors.PRIMARY_COLUMN}) {
+              width: 100% !important;
+              max-width: 100% !important;
+              display: flex !important;
+              flex-direction: row !important;
+              align-items: stretch !important;
+              box-sizing: border-box !important;
+            }
+            body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
+              width: ${timelineWidthPx}px !important;
+              max-width: ${timelineWidthPx}px !important;
+              flex-grow: 0 !important;
+              flex-shrink: 0 !important;
+              ${primaryMarginRule}
+              box-sizing: border-box !important;
+            }
+            body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) {
+              width: 0 !important;
+              min-width: 0 !important;
+              max-width: 0 !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              overflow: visible !important;
+              border: none !important;
+              box-sizing: border-box !important;
+            }
+            body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) > div {
+              width: 0 !important;
+              min-width: 0 !important;
+              max-width: 0 !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              overflow: visible !important;
+            }
+          }
+          `)
         } else {
-          // 'default' or 'center': horizontally centered content block
-          wrapperMarginRule = `
-            margin: 0 auto !important;
-          `
-        }
+          // Native sidebar preserved when collapsibleSearch is false
+          let wrapperWidth = timelineWidthPx + 390
+          let wrapperMarginRule = ''
+          if (alignment === 'left') {
+            wrapperMarginRule = `
+              margin-left: calc(${navWidth} + 16px) !important;
+              margin-right: auto !important;
+            `
+          } else if (alignment === 'right') {
+            wrapperMarginRule = `
+              margin-left: auto !important;
+              margin-right: 16px !important;
+            `
+          } else {
+            wrapperMarginRule = `
+              margin: 0 auto !important;
+            `
+          }
 
-        cssRules.push(`
-        @media only screen and (min-width: 988px) {
-          body:not(.Search) main[role="main"] > div {
-            width: ${wrapperWidth}px !important;
-            max-width: 100% !important;
-            ${wrapperMarginRule}
-            box-sizing: border-box !important;
+          cssRules.push(`
+          @media only screen and (min-width: 988px) {
+            body:not(.Search) main[role="main"] > div {
+              width: ${wrapperWidth}px !important;
+              max-width: 100% !important;
+              ${wrapperMarginRule}
+              box-sizing: border-box !important;
+            }
+            body:not(.Search) main[role="main"] > div > div,
+            body:not(.Search) main[role="main"] div:has(> ${Selectors.PRIMARY_COLUMN}) {
+              width: 100% !important;
+              max-width: 100% !important;
+              display: flex !important;
+              flex-direction: row !important;
+              align-items: stretch !important;
+              box-sizing: border-box !important;
+            }
+            body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
+              width: ${timelineWidthPx}px !important;
+              max-width: ${timelineWidthPx}px !important;
+              flex-grow: 0 !important;
+              flex-shrink: 0 !important;
+              margin-left: 0 !important;
+              margin-right: 0 !important;
+              box-sizing: border-box !important;
+            }
+            body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) {
+              width: 350px !important;
+              min-width: 350px !important;
+              max-width: 350px !important;
+              flex-grow: 0 !important;
+              flex-shrink: 0 !important;
+              margin-left: 40px !important;
+              margin-right: 0 !important;
+              display: flex !important;
+              box-sizing: border-box !important;
+            }
           }
-          body:not(.Search) main[role="main"] > div > div,
-          body:not(.Search) main[role="main"] div:has(> ${Selectors.PRIMARY_COLUMN}) {
-            width: 100% !important;
-            max-width: 100% !important;
-            display: flex !important;
-            flex-direction: row !important;
-            align-items: stretch !important;
-            box-sizing: border-box !important;
-          }
-          body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
-            width: ${timelineWidthPx}px !important;
-            max-width: ${timelineWidthPx}px !important;
-            flex-grow: 0 !important;
-            flex-shrink: 0 !important;
-            margin-left: 0 !important;
-            margin-right: 0 !important;
-            box-sizing: border-box !important;
-          }
-          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) {
-            width: 350px !important;
-            min-width: 350px !important;
-            max-width: 350px !important;
-            flex-grow: 0 !important;
-            flex-shrink: 0 !important;
-            margin-left: 40px !important;
-            margin-right: 0 !important;
-            ${settings.collapsibleSearch ? 'visibility: hidden !important; overflow: visible !important;' : 'display: flex !important;'}
-            box-sizing: border-box !important;
-          }
+          `)
         }
-        `)
 
         if (!isDefaultWidth) {
           cssRules.push(`
@@ -18656,49 +18728,97 @@ const configureCss = (() => {
             timelineWidthPx = w
           }
         }
-        let wrapperWidth = timelineWidthPx + 390
+        if (settings.collapsibleSearch) {
+          let mainMarginRule = ''
+          if (alignment === 'left') {
+            mainMarginRule = `
+              margin-left: 16px !important;
+              margin-right: auto !important;
+            `
+          } else if (alignment === 'right') {
+            mainMarginRule = `
+              margin-left: auto !important;
+              margin-right: 16px !important;
+            `
+          } else {
+            // 'default' or 'center': dead-center
+            mainMarginRule = `
+              margin-left: auto !important;
+              margin-right: auto !important;
+            `
+          }
 
-        let gridMarginRule = ''
-        if (alignment === 'left') {
-          gridMarginRule = `
-            margin-left: 0 !important;
-            margin-right: auto !important;
-          `
-        } else if (alignment === 'right') {
-          gridMarginRule = `
-            margin-left: auto !important;
-            margin-right: 16px !important;
-          `
+          cssRules.push(`
+            ${grid} {
+              width: 100% !important;
+              max-width: 100% !important;
+              margin: 0 !important;
+              box-sizing: border-box !important;
+            }
+            ${main} {
+              --x-timeline-max-width: ${timelineWidthPx}px !important;
+              max-width: ${timelineWidthPx}px !important;
+              width: ${timelineWidthPx}px !important;
+              ${mainMarginRule}
+              box-sizing: border-box !important;
+            }
+            ${main} + aside {
+              width: 0 !important;
+              min-width: 0 !important;
+              max-width: 0 !important;
+              height: 0 !important;
+              min-height: 0 !important;
+              max-height: 0 !important;
+              overflow: visible !important;
+              border: none !important;
+              padding: 0 !important;
+              margin: 0 !important;
+              box-sizing: border-box !important;
+            }
+          `)
         } else {
-          gridMarginRule = `
-            margin: 0 auto !important;
-          `
-        }
+          let wrapperWidth = timelineWidthPx + 390
+          let gridMarginRule = ''
+          if (alignment === 'left') {
+            gridMarginRule = `
+              margin-left: 0 !important;
+              margin-right: auto !important;
+            `
+          } else if (alignment === 'right') {
+            gridMarginRule = `
+              margin-left: auto !important;
+              margin-right: 16px !important;
+            `
+          } else {
+            gridMarginRule = `
+              margin: 0 auto !important;
+            `
+          }
 
-        cssRules.push(`
-          ${grid} {
-            width: ${wrapperWidth}px !important;
-            max-width: 100% !important;
-            ${gridMarginRule}
-            box-sizing: border-box !important;
-          }
-          ${main} {
-            --x-timeline-max-width: ${timelineWidthPx}px !important;
-            max-width: ${timelineWidthPx}px !important;
-            width: ${timelineWidthPx}px !important;
-            margin: 0 !important;
-            box-sizing: border-box !important;
-          }
-          ${main} + aside {
-            width: 350px !important;
-            min-width: 350px !important;
-            max-width: 350px !important;
-            margin-left: 40px !important;
-            margin-right: 0 !important;
-            ${settings.collapsibleSearch ? 'visibility: hidden !important; overflow: visible !important;' : ''}
-            box-sizing: border-box !important;
-          }
-        `)
+          cssRules.push(`
+            ${grid} {
+              width: ${wrapperWidth}px !important;
+              max-width: 100% !important;
+              ${gridMarginRule}
+              box-sizing: border-box !important;
+            }
+            ${main} {
+              --x-timeline-max-width: ${timelineWidthPx}px !important;
+              max-width: ${timelineWidthPx}px !important;
+              width: ${timelineWidthPx}px !important;
+              margin: 0 !important;
+              box-sizing: border-box !important;
+            }
+            ${main} + aside {
+              width: 350px !important;
+              min-width: 350px !important;
+              max-width: 350px !important;
+              margin-left: 40px !important;
+              margin-right: 0 !important;
+              box-sizing: border-box !important;
+            }
+          `)
+        }
       }
     }
 

@@ -1185,52 +1185,67 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
     timelineWidth = 'default',
     timelineAlignment = 'default',
     isFullWidth = false,
+    collapsibleSearch = true,
   }) {
     const navWidth = showLabels === 'always' ? 275 : 68
     const nav = { left: 0, right: navWidth, width: navWidth }
     const full = isFullWidth || timelineWidth === 'full'
 
     if (full) {
-      const primary = { left: navWidth, right: viewportWidth, width: viewportWidth - navWidth }
+      const primary = { left: 0, right: viewportWidth, width: viewportWidth }
       return { nav, primary, sidebar: null }
     }
 
     const widthInt = timelineWidth === 'default' ? 600 : parseInt(timelineWidth, 10)
     const primaryWidth = Number.isNaN(widthInt) ? 600 : widthInt
-    const sidebarWidth = 350
-    const gap = 40
-    const wrapperWidth = primaryWidth + sidebarWidth + gap
 
-    const availableRight = viewportWidth
     let primaryLeft = 0
     let primaryRight = 0
-    let sidebarLeft = 0
-    let sidebarRight = 0
+    let sidebar = null
 
-    if (timelineAlignment === 'left') {
-      primaryLeft = navWidth
-      primaryRight = navWidth + primaryWidth
-      sidebarLeft = primaryRight + gap
-      sidebarRight = sidebarLeft + sidebarWidth
-    } else if (timelineAlignment === 'right') {
-      sidebarRight = availableRight - 16
-      sidebarLeft = sidebarRight - sidebarWidth
-      primaryRight = sidebarLeft - gap
-      primaryLeft = primaryRight - primaryWidth
+    if (collapsibleSearch) {
+      sidebar = { left: viewportWidth - 16, right: viewportWidth - 16, width: 0 }
+      if (timelineAlignment === 'left') {
+        primaryLeft = navWidth + 16
+        primaryRight = primaryLeft + primaryWidth
+      } else if (timelineAlignment === 'right') {
+        primaryRight = viewportWidth - 16
+        primaryLeft = primaryRight - primaryWidth
+      } else {
+        // default / center: horizontally dead-centered across entire viewport width
+        primaryLeft = (viewportWidth - primaryWidth) / 2
+        primaryRight = primaryLeft + primaryWidth
+      }
     } else {
-      // default / center: horizontally centered content block (timeline + sidebar = 990px)
-      const availableSpace = availableRight - navWidth
-      const extraSpace = availableSpace - wrapperWidth
-      const autoMargin = extraSpace / 2
-      primaryLeft = navWidth + autoMargin
-      primaryRight = primaryLeft + primaryWidth
-      sidebarLeft = primaryRight + gap
-      sidebarRight = sidebarLeft + sidebarWidth
+      const sidebarWidth = 350
+      const gap = 40
+      const wrapperWidth = primaryWidth + sidebarWidth + gap
+      let sidebarLeft = 0
+      let sidebarRight = 0
+
+      if (timelineAlignment === 'left') {
+        primaryLeft = navWidth + 16
+        primaryRight = primaryLeft + primaryWidth
+        sidebarLeft = primaryRight + gap
+        sidebarRight = sidebarLeft + sidebarWidth
+      } else if (timelineAlignment === 'right') {
+        sidebarRight = viewportWidth - 16
+        sidebarLeft = sidebarRight - sidebarWidth
+        primaryRight = sidebarLeft - gap
+        primaryLeft = primaryRight - primaryWidth
+      } else {
+        const extraSpace = viewportWidth - wrapperWidth
+        const autoMargin = extraSpace / 2
+        primaryLeft = autoMargin
+        primaryRight = primaryLeft + primaryWidth
+        sidebarLeft = primaryRight + gap
+        sidebarRight = sidebarLeft + sidebarWidth
+      }
+      sidebar = { left: sidebarLeft, right: sidebarRight, width: sidebarWidth }
     }
 
     const primary = { left: primaryLeft, right: primaryRight, width: primaryWidth }
-    const sidebar = { left: sidebarLeft, right: sidebarRight, width: sidebarWidth }
-    return { nav, primary, sidebar, wrapperWidth }
+    return { nav, primary, sidebar }
   }
 
   test('default and center alignments produce identical centered margins', () => {
@@ -1259,7 +1274,7 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
     expect(getNavigationRailWidth('never')).toBe('68px')
   })
 
-  test('simulated geometry verifies navigation rail and sidebar width remain 100% constant across all alignment modes', () => {
+  test('simulated geometry verifies navigation rail width remains 100% constant across all alignment modes', () => {
     const alignments = ['default', 'center', 'left', 'right']
     const widths = ['default', '650', '700', '750', '800']
 
@@ -1279,18 +1294,31 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
         } else {
           // Navigation rail must be strictly invariant
           expect(geo.nav).toEqual(baselineNav)
-          expect(geo.sidebar.width).toBe(350)
         }
       }
     }
   })
 
-  test('simulated geometry verifies default and center placement are identical for all widths', () => {
+  test('simulated geometry verifies default and center placement are identical and dead-centered for all widths', () => {
     const widths = ['default', '600', '650', '700', '750', '800']
+    const viewportWidth = 1600
     for (const w of widths) {
-      const defGeo = simulateLayoutGeometry({ timelineWidth: w, timelineAlignment: 'default' })
-      const centerGeo = simulateLayoutGeometry({ timelineWidth: w, timelineAlignment: 'center' })
+      const defGeo = simulateLayoutGeometry({
+        viewportWidth,
+        timelineWidth: w,
+        timelineAlignment: 'default',
+      })
+      const centerGeo = simulateLayoutGeometry({
+        viewportWidth,
+        timelineWidth: w,
+        timelineAlignment: 'center',
+      })
       expect(defGeo.primary).toEqual(centerGeo.primary)
+
+      // Dead center symmetry: left space == right space
+      const leftSpace = centerGeo.primary.left
+      const rightSpace = viewportWidth - centerGeo.primary.right
+      expect(leftSpace).toBe(rightSpace)
     }
   })
 
@@ -1299,37 +1327,52 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
     const geo700 = simulateLayoutGeometry({ timelineWidth: '700', timelineAlignment: 'left' })
     const geo800 = simulateLayoutGeometry({ timelineWidth: '800', timelineAlignment: 'left' })
 
-    expect(geo600.primary.left).toBe(275)
-    expect(geo700.primary.left).toBe(275)
-    expect(geo800.primary.left).toBe(275)
+    expect(geo600.primary.left).toBe(291)
+    expect(geo700.primary.left).toBe(291)
+    expect(geo800.primary.left).toBe(291)
 
     expect(geo700.primary.right).toBe(geo600.primary.right + 100)
     expect(geo800.primary.right).toBe(geo700.primary.right + 100)
   })
 
-  test('simulated geometry verifies right alignment keeps sidebar.right fixed while left expands', () => {
+  test('simulated geometry verifies right alignment keeps primary.right fixed while left expands', () => {
     const geo600 = simulateLayoutGeometry({ timelineWidth: '600', timelineAlignment: 'right' })
     const geo700 = simulateLayoutGeometry({ timelineWidth: '700', timelineAlignment: 'right' })
     const geo800 = simulateLayoutGeometry({ timelineWidth: '800', timelineAlignment: 'right' })
 
-    expect(geo600.sidebar.right).toBe(geo700.sidebar.right)
-    expect(geo700.sidebar.right).toBe(geo800.sidebar.right)
+    expect(geo600.primary.right).toBe(1584)
+    expect(geo700.primary.right).toBe(1584)
+    expect(geo800.primary.right).toBe(1584)
 
     expect(geo600.primary.left).toBe(geo700.primary.left + 100)
     expect(geo700.primary.left).toBe(geo800.primary.left + 100)
   })
 
-  test('simulated geometry verifies center alignment expands symmetrically around center axis', () => {
-    const geo600 = simulateLayoutGeometry({ timelineWidth: '600', timelineAlignment: 'center' })
-    const geo700 = simulateLayoutGeometry({ timelineWidth: '700', timelineAlignment: 'center' })
-    const geo800 = simulateLayoutGeometry({ timelineWidth: '800', timelineAlignment: 'center' })
+  test('simulated geometry verifies center alignment expands symmetrically around viewport center axis', () => {
+    const viewportWidth = 1600
+    const geo600 = simulateLayoutGeometry({
+      viewportWidth,
+      timelineWidth: '600',
+      timelineAlignment: 'center',
+    })
+    const geo700 = simulateLayoutGeometry({
+      viewportWidth,
+      timelineWidth: '700',
+      timelineAlignment: 'center',
+    })
+    const geo800 = simulateLayoutGeometry({
+      viewportWidth,
+      timelineWidth: '800',
+      timelineAlignment: 'center',
+    })
 
-    const center600 = (geo600.primary.left + geo600.sidebar.right) / 2
-    const center700 = (geo700.primary.left + geo700.sidebar.right) / 2
-    const center800 = (geo800.primary.left + geo800.sidebar.right) / 2
+    const center600 = (geo600.primary.left + geo600.primary.right) / 2
+    const center700 = (geo700.primary.left + geo700.primary.right) / 2
+    const center800 = (geo800.primary.left + geo800.primary.right) / 2
 
-    expect(center600).toBe(center700)
-    expect(center700).toBe(center800)
+    expect(center600).toBe(800)
+    expect(center700).toBe(800)
+    expect(center800).toBe(800)
   })
 
   test('collapsible search button resting background is transparent with focus and hover states', () => {

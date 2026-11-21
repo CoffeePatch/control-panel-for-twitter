@@ -284,17 +284,31 @@ export function convertLegacyBackup(input) {
     }
   }
 
-  // Handle legacy timelineWidth / fullWidthContent synchronization
-  if (rawSettings.timelineWidth !== undefined) {
-    const allowedTimelineWidths = new Set(['default', '650', '700', '750', '800', 'full'])
-    mappedSettings.timelineWidth = allowedTimelineWidths.has(String(rawSettings.timelineWidth))
-      ? /** @type {import('./types').UserSettings['timelineWidth']} */ (rawSettings.timelineWidth)
-      : 'default'
-    mappedSettings.fullWidthContent =
-      rawSettings.timelineWidth === 'full' || Boolean(rawSettings.fullWidthContent)
-  } else if (rawSettings.fullWidthContent) {
+  // Handle timelineWidth / fullWidthContent synchronization & precedence
+  const allowedTimelineWidths = new Set(['default', '650', '700', '750', '800', 'full'])
+  const rawWidth =
+    rawSettings.timelineWidth !== undefined &&
+    allowedTimelineWidths.has(String(rawSettings.timelineWidth))
+      ? String(rawSettings.timelineWidth)
+      : undefined
+  const rawFull = Boolean(rawSettings.fullWidthContent)
+
+  if (rawWidth === 'full') {
     mappedSettings.timelineWidth = 'full'
     mappedSettings.fullWidthContent = true
+  } else if (rawWidth && rawWidth !== 'default') {
+    // Numeric width strictly overrides contradictory fullWidthContent
+    mappedSettings.timelineWidth = /** @type {import('./types').UserSettings['timelineWidth']} */ (
+      rawWidth
+    )
+    mappedSettings.fullWidthContent = false
+  } else if (rawFull || (rawWidth === 'default' && rawFull)) {
+    // If fullWidthContent is enabled without a numeric width, activate full width
+    mappedSettings.timelineWidth = 'full'
+    mappedSettings.fullWidthContent = true
+  } else if (rawWidth === 'default') {
+    mappedSettings.timelineWidth = 'default'
+    mappedSettings.fullWidthContent = false
   }
 
   // Handle legacy mediaView / horizontalMediaCarousel conversions
@@ -368,6 +382,19 @@ export const settingsTransfer = {
     }
 
     const hasFatal = invalid.length > 0 || unknown.length > 0
+    if (!hasFatal && settings) {
+      if (settings.timelineWidth === 'full') {
+        settings.fullWidthContent = true
+      } else if (settings.timelineWidth && settings.timelineWidth !== 'default') {
+        settings.fullWidthContent = false
+      } else if (settings.fullWidthContent) {
+        settings.timelineWidth = 'full'
+        settings.fullWidthContent = true
+      } else {
+        settings.timelineWidth = 'default'
+        settings.fullWidthContent = false
+      }
+    }
     settingsTransfer.lastImportIssues = issues
     return { settings: hasFatal ? null : settings, issues }
   },

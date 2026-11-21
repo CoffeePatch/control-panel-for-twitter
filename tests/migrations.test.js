@@ -502,6 +502,38 @@ describe('release-based storage migrations', () => {
     })
   })
 
+  test('migrates contradictory numeric timelineWidth and fullWidthContent: true prioritizing numeric width', async () => {
+    loadStorage({ timelineWidth: '800', fullWidthContent: true })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: { timelineWidth: '800', fullWidthContent: false },
+    })
+  })
+
+  test('migrates contradictory timelineWidth: full and fullWidthContent: false prioritizing full width', async () => {
+    loadStorage({ timelineWidth: 'full', fullWidthContent: false })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: { timelineWidth: 'full', fullWidthContent: true },
+    })
+  })
+
+  test('migrates fullWidthContent: true without timelineWidth to timelineWidth: full', async () => {
+    loadStorage({ fullWidthContent: true })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: { timelineWidth: 'full', fullWidthContent: true },
+    })
+  })
+
+  test('migrates legacy transparentSearch to collapsibleSearch', async () => {
+    loadStorage({ transparentSearch: true })
+    await migrateFrom('4.25.0', '5.0.0')
+    expect(browser.storage).toEqual({
+      settings: { collapsibleSearch: true },
+    })
+  })
+
   test('preserves unrelated top-level storage keys during migration', async () => {
     loadStorage({
       accountEmail: 'user@example.com',

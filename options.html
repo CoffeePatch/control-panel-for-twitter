@@ -250,14 +250,6 @@
         <section class="option checkbox desktop xweb">
           <options-toggle name="removeSidebarPanelGradients"></options-toggle>
         </section>
-        <section class="option checkbox desktop">
-          <options-toggle name="fullWidthContent" info></options-toggle>
-          <div class="sub-options fullWidthContent">
-            <section class="option checkbox">
-              <options-toggle name="fullWidthMedia"></options-toggle>
-            </section>
-          </div>
-        </section>
         <section class="option select desktop">
           <options-select name="timelineWidth">
             <option value="default"></option>
@@ -267,6 +259,11 @@
             <option value="800">800px</option>
             <option value="full" label-key="option_fullWidth"></option>
           </options-select>
+          <div class="sub-options fullWidthContent">
+            <section class="option checkbox">
+              <options-toggle name="fullWidthMedia"></options-toggle>
+            </section>
+          </div>
         </section>
         <section class="option select desktop">
           <options-select name="timelineAlignment">

@@ -9306,9 +9306,7 @@ function setupCollapsibleSearch() {
 async function setupProfileHeaderSearch() {
   if (!desktop) return
 
-  let isFullWidth =
-    settings.timelineWidth === 'full' ||
-    (settings.timelineWidth === 'default' && settings.fullWidthContent)
+  let isFullWidth = isFullWidthTimeline()
   if (!isFullWidth) {
     document.querySelectorAll('.cpft_universal_search_action').forEach((el) => el.remove())
     return
@@ -9322,9 +9320,7 @@ async function setupProfileHeaderSearch() {
   if (!$header) return
 
   function ensureSearchButton() {
-    let isFullWidthNow =
-      settings.timelineWidth === 'full' ||
-      (settings.timelineWidth === 'default' && settings.fullWidthContent)
+    let isFullWidthNow = isFullWidthTimeline()
     if (!isFullWidthNow || !desktop) {
       $header.querySelectorAll('.cpft_universal_search_action').forEach((el) => el.remove())
       return
@@ -10648,7 +10644,7 @@ const configureCss = (() => {
           )
         }
       }
-      let shouldReclaimSidebar = settings.timelineWidth === 'full' || (settings.timelineWidth === 'default' && settings.fullWidthContent)
+      let shouldReclaimSidebar = isFullWidthTimeline()
       let alignment = settings.timelineAlignment || 'default'
 
       if (shouldReclaimSidebar) {
@@ -11881,7 +11877,7 @@ const configureCss = (() => {
       if (settings.hideExploreNav) {
         // When configured, hide Explore only when the sidebar is showing, or
         // when on a page full-width content is enabled on.
-        let bodySelector = `${settings.hideExploreNavWithSidebar ? `body.Sidebar${settings.fullWidthContent ? `:not(${FULL_WIDTH_BODY_PSEUDO})` : ''} ` : ''}`
+        let bodySelector = `${settings.hideExploreNavWithSidebar ? `body.Sidebar${isFullWidthTimeline() ? `:not(${FULL_WIDTH_BODY_PSEUDO})` : ''} ` : ''}`
         hideCssSelectors.push(`${bodySelector}${Selectors.PRIMARY_NAV_DESKTOP} a[href="/explore"]`)
       }
       if (settings.hideHistoryNav) {

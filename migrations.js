@@ -104,16 +104,28 @@ async function migrateUserSettingsToSettingsObject() {
   }
 
   // Synchronize legacy timelineWidth / fullWidthContent
-  if (storedConfig.timelineWidth !== undefined) {
+  const rawWidth =
+    storedConfig.timelineWidth !== undefined ? String(storedConfig.timelineWidth) : undefined
+  const rawFull = Boolean(storedConfig.fullWidthContent)
+
+  if (rawWidth === 'full') {
+    if (!Object.hasOwn(existingSettings, 'timelineWidth')) settings.timelineWidth = 'full'
+    if (!Object.hasOwn(existingSettings, 'fullWidthContent')) settings.fullWidthContent = true
+  } else if (rawWidth && rawWidth !== 'default') {
+    // Numeric width strictly overrides contradictory fullWidthContent
     if (!Object.hasOwn(existingSettings, 'timelineWidth')) {
-      settings.timelineWidth = storedConfig.timelineWidth
+      settings.timelineWidth = /** @type {import('./types').UserSettings['timelineWidth']} */ (
+        rawWidth
+      )
     }
-    if (!Object.hasOwn(existingSettings, 'fullWidthContent')) {
-      settings.fullWidthContent =
-        storedConfig.timelineWidth === 'full' || Boolean(storedConfig.fullWidthContent)
-    }
-  } else if (storedConfig.fullWidthContent && !Object.hasOwn(existingSettings, 'timelineWidth')) {
-    settings.timelineWidth = 'full'
+    if (!Object.hasOwn(existingSettings, 'fullWidthContent')) settings.fullWidthContent = false
+  } else if (rawFull || (rawWidth === 'default' && rawFull)) {
+    // If fullWidthContent is enabled without a numeric width, activate full width
+    if (!Object.hasOwn(existingSettings, 'timelineWidth')) settings.timelineWidth = 'full'
+    if (!Object.hasOwn(existingSettings, 'fullWidthContent')) settings.fullWidthContent = true
+  } else if (rawWidth === 'default') {
+    if (!Object.hasOwn(existingSettings, 'timelineWidth')) settings.timelineWidth = 'default'
+    if (!Object.hasOwn(existingSettings, 'fullWidthContent')) settings.fullWidthContent = false
   }
 
   // Normalize legacy media view configurations

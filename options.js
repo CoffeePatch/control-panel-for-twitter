@@ -646,18 +646,15 @@ function onFormChanged(/** @type {Event} */ e) {
   if (changedSettings.timelineWidth) {
     const isFull = changedSettings.timelineWidth === 'full'
     config.settings.fullWidthContent = changedSettings.fullWidthContent = isFull
-    updateFormControl($form.elements.namedItem('fullWidthContent'), isFull)
+    const $fullWidth = $form.elements.namedItem('fullWidthContent')
+    if ($fullWidth) updateFormControl($fullWidth, isFull)
   } else if ('fullWidthContent' in changedSettings) {
     if (changedSettings.fullWidthContent) {
-      if (config.settings.timelineWidth === 'default') {
-        config.settings.timelineWidth = changedSettings.timelineWidth = 'full'
-        updateFormControl($form.elements.namedItem('timelineWidth'), 'full')
-      }
-    } else {
-      if (config.settings.timelineWidth === 'full') {
-        config.settings.timelineWidth = changedSettings.timelineWidth = 'default'
-        updateFormControl($form.elements.namedItem('timelineWidth'), 'default')
-      }
+      config.settings.timelineWidth = changedSettings.timelineWidth = 'full'
+      updateFormControl($form.elements.namedItem('timelineWidth'), 'full')
+    } else if (config.settings.timelineWidth === 'full') {
+      config.settings.timelineWidth = changedSettings.timelineWidth = 'default'
+      updateFormControl($form.elements.namedItem('timelineWidth'), 'default')
     }
   }
 
@@ -1139,6 +1136,7 @@ function updateFormControls() {
 }
 
 function updateFormControl($control, value) {
+  if (!$control) return
   if ($control instanceof RadioNodeList) {
     // If a checkbox displays in multiple sections, update them all
     $control.forEach((input) => {

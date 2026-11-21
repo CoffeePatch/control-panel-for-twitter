@@ -295,3 +295,117 @@ test.each([
     expect(result.settings?.downloadSubfolder).toBe('CustomFolder')
   },
 )
+
+test.each([
+  ['default', false],
+  ['650', false],
+  ['700', false],
+  ['750', false],
+  ['800', false],
+  ['full', true],
+])('normalizes timelineWidth=%s to fullWidthContent=%s', (timelineWidth, expectedFull) => {
+  const payload = {
+    format: 'TweetEnhc Settings',
+    version: 1,
+    settings: {
+      timelineWidth,
+    },
+  }
+  const result = validateSettingsJson(JSON.stringify(payload))
+  expect(result.issues).toEqual([])
+  expect(result.settings?.timelineWidth).toBe(timelineWidth)
+  expect(result.settings?.fullWidthContent).toBe(expectedFull)
+})
+
+test('numeric timelineWidth strictly overrides contradictory fullWidthContent: true', () => {
+  const payload = {
+    format: 'TweetEnhc Settings',
+    version: 1,
+    settings: {
+      timelineWidth: '800',
+      fullWidthContent: true,
+    },
+  }
+  const result = validateSettingsJson(JSON.stringify(payload))
+  expect(result.issues).toEqual([])
+  expect(result.settings?.timelineWidth).toBe('800')
+  expect(result.settings?.fullWidthContent).toBe(false)
+})
+
+test('timelineWidth: full strictly sets fullWidthContent: true even if contradictory false provided', () => {
+  const payload = {
+    format: 'TweetEnhc Settings',
+    version: 1,
+    settings: {
+      timelineWidth: 'full',
+      fullWidthContent: false,
+    },
+  }
+  const result = validateSettingsJson(JSON.stringify(payload))
+  expect(result.issues).toEqual([])
+  expect(result.settings?.timelineWidth).toBe('full')
+  expect(result.settings?.fullWidthContent).toBe(true)
+})
+
+test('promotes fullWidthContent: true to timelineWidth: full when width is default or omitted (v5-only backup)', () => {
+  const v5Backup = {
+    extensionId: 'control-panel-for-twitter',
+    schemaVersion: 1,
+    version: '5.0.0',
+    settings: {
+      fullWidthContent: true,
+    },
+  }
+  const result = validateSettingsJson(JSON.stringify(v5Backup))
+  expect(result.issues).toEqual([])
+  expect(result.settings?.timelineWidth).toBe('full')
+  expect(result.settings?.fullWidthContent).toBe(true)
+})
+
+test('defaults timelineWidth to default and fullWidthContent to false when both omitted', () => {
+  const v5Backup = {
+    extensionId: 'control-panel-for-twitter',
+    schemaVersion: 1,
+    version: '5.0.0',
+    settings: {
+      hideGrok: true,
+    },
+  }
+  const result = validateSettingsJson(JSON.stringify(v5Backup))
+  expect(result.issues).toEqual([])
+  expect(result.settings?.timelineWidth).toBe('default')
+  expect(result.settings?.fullWidthContent).toBe(false)
+})
+
+test('preserves fullWidthMedia when fullWidthContent is enabled', () => {
+  const payload = {
+    format: 'TweetEnhc Settings',
+    version: 1,
+    settings: {
+      timelineWidth: 'full',
+      fullWidthMedia: false,
+    },
+  }
+  const result = validateSettingsJson(JSON.stringify(payload))
+  expect(result.issues).toEqual([])
+  expect(result.settings?.timelineWidth).toBe('full')
+  expect(result.settings?.fullWidthContent).toBe(true)
+  expect(result.settings?.fullWidthMedia).toBe(false)
+})
+
+test.each(['650', '700', '750', '800', 'full', 'default'])(
+  'round-trips timelineWidth=%s through createSettingsExport and validateSettingsJson',
+  (width) => {
+    const isFull = width === 'full'
+    const original = {
+      ...DEFAULT_SETTINGS,
+      timelineWidth: /** @type {import("../types").UserSettings["timelineWidth"]} */ (width),
+      fullWidthContent: isFull,
+    }
+    const exported = createSettingsExport(original, '5.0.0')
+    const result = validateSettingsJson(JSON.stringify(exported))
+    expect(result.issues).toEqual([])
+    expect(result.settings?.timelineWidth).toBe(width)
+    expect(result.settings?.fullWidthContent).toBe(isFull)
+  },
+)

@@ -11023,7 +11023,6 @@ const configureCss = (() => {
         }
       }
       let isFullWidth = isFullWidthTimeline()
-      let shouldReclaimSidebar = isFullWidth || Boolean(settings.collapsibleSearch)
       let alignment = settings.timelineAlignment || 'default'
       let navWidth = (settings.showLabels === "always") ? "275px" : "68px"
 
@@ -11077,25 +11076,25 @@ const configureCss = (() => {
           box-sizing: border-box !important;
           align-items: stretch !important;
         }
-        body:not(.Search) main[role="main"] > div {
-          width: 100% !important;
-          max-width: 100% !important;
-          margin: 0 !important;
-        }
-        body:not(.Search) main[role="main"] > div > div,
-        body:not(.Search) main[role="main"] div:has(> ${Selectors.PRIMARY_COLUMN}) {
-          width: 100% !important;
-          max-width: 100% !important;
-          display: flex !important;
-          flex-direction: row !important;
-          align-items: stretch !important;
-        }
       }
       `)
 
       if (isFullWidth) {
         cssRules.push(`
         @media only screen and (min-width: 988px) {
+          body:not(.Search) main[role="main"] > div {
+            width: 100% !important;
+            max-width: 100% !important;
+            margin: 0 !important;
+          }
+          body:not(.Search) main[role="main"] > div > div,
+          body:not(.Search) main[role="main"] div:has(> ${Selectors.PRIMARY_COLUMN}) {
+            width: 100% !important;
+            max-width: 100% !important;
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: stretch !important;
+          }
           body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
             width: 100% !important;
             max-width: 100% !important;
@@ -11123,6 +11122,14 @@ const configureCss = (() => {
           body:not(.Search) ${Selectors.PRIMARY_COLUMN} > div > div:last-child div:not([data-testid="cellInnerDiv"] *):not(${Selectors.TWEET} *):not([data-testid="tweetPhoto"] *):not([data-testid="videoPlayer"] *):not([data-testid="videoComponent"] *):not([id][aria-labelledby] *):not([data-testid="dm-message-list-container"] *) {
             max-width: unset !important;
           }
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) {
+            display: none !important;
+            width: 0 !important;
+            min-width: 0 !important;
+            max-width: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+          }
         }
         `)
       } else {
@@ -11134,48 +11141,62 @@ const configureCss = (() => {
             timelineWidthPx = w
           }
         }
+        // Count sidebar width (350px + 40px gap = 390px) in the centered content block
+        let wrapperWidth = timelineWidthPx + 390
 
-        let timelineMarginRule = ''
+        let wrapperMarginRule = ''
         if (alignment === 'left') {
-          timelineMarginRule = `
+          wrapperMarginRule = `
             margin-left: 0 !important;
             margin-right: auto !important;
           `
         } else if (alignment === 'right') {
-          timelineMarginRule = shouldReclaimSidebar ? `
+          wrapperMarginRule = `
             margin-left: auto !important;
             margin-right: 16px !important;
-          ` : `
-            margin-left: auto !important;
-            margin-right: 24px !important;
           `
         } else {
-          timelineMarginRule = `
-            margin-left: auto !important;
-            margin-right: auto !important;
+          // 'default' or 'center': horizontally centered content block
+          wrapperMarginRule = `
+            margin: 0 auto !important;
           `
         }
 
         cssRules.push(`
         @media only screen and (min-width: 988px) {
-          ${!shouldReclaimSidebar ? `
+          body:not(.Search) main[role="main"] > div {
+            width: ${wrapperWidth}px !important;
+            max-width: 100% !important;
+            ${wrapperMarginRule}
+            box-sizing: border-box !important;
+          }
+          body:not(.Search) main[role="main"] > div > div,
+          body:not(.Search) main[role="main"] div:has(> ${Selectors.PRIMARY_COLUMN}) {
+            width: 100% !important;
+            max-width: 100% !important;
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: stretch !important;
+            box-sizing: border-box !important;
+          }
+          body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
+            width: ${timelineWidthPx}px !important;
+            max-width: ${timelineWidthPx}px !important;
+            flex-grow: 0 !important;
+            flex-shrink: 0 !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+            box-sizing: border-box !important;
+          }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) {
             width: 350px !important;
             min-width: 350px !important;
             max-width: 350px !important;
             flex-grow: 0 !important;
             flex-shrink: 0 !important;
-            margin-left: 0 !important;
-            margin-right: 16px !important;
-            display: flex !important;
-          }
-          ` : ''}
-          body:not(.Search) ${Selectors.PRIMARY_COLUMN} {
-            width: ${timelineWidthPx}px !important;
-            max-width: ${timelineWidthPx}px !important;
-            flex-grow: 0 !important;
-            flex-shrink: 0 !important;
-            ${timelineMarginRule}
+            margin-left: 40px !important;
+            margin-right: 0 !important;
+            ${settings.collapsibleSearch ? 'visibility: hidden !important; overflow: visible !important;' : 'display: flex !important;'}
             box-sizing: border-box !important;
           }
         }
@@ -11209,33 +11230,8 @@ const configureCss = (() => {
         }
       }
 
-      if (shouldReclaimSidebar) {
+      if (settings.collapsibleSearch || isFullWidth) {
         cssRules.push(`
-        /* Reclaim sidebar layout footprint on non-search pages */
-        @media only screen and (min-width: 988px) {
-          body:not(.Search) main[role="main"] > div,
-          body:not(.Search) main[role="main"] > div > div {
-            overflow: visible !important;
-          }
-          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) {
-            visibility: hidden !important;
-            width: 0 !important;
-            min-width: 0 !important;
-            max-width: 0 !important;
-            flex-basis: 0 !important;
-            flex-grow: 0 !important;
-            flex-shrink: 0 !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            border: none !important;
-            position: relative !important;
-            z-index: 99 !important;
-            overflow: visible !important;
-          }
-          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) > div {
-            overflow: visible !important;
-          }
-        }
         /* Top-level overlay search bar behavior */
         @media only screen and (min-width: 988px) {
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"] {
@@ -11499,7 +11495,7 @@ const configureCss = (() => {
         `)
       }
 
-      if (shouldReclaimSidebar && !settings.fullWidthMedia) {
+      if (isFullWidth && !settings.fullWidthMedia) {
         cssRules.push(`
           body${FULL_WIDTH_BODY_PSEUDO} ${Selectors.PRIMARY_COLUMN} ${Selectors.TWEET} > div > div > div:nth-of-type(2) > div:nth-of-type(2) > div[id][aria-labelledby]:not(:empty) {
             max-width: 504px;
@@ -18610,13 +18606,19 @@ const configureCss = (() => {
       let main = `body${fullWidthPages} main`
       let grid = `body${fullWidthPages} div:has(> main)`
       let isFullWidth = isFullWidthTimeline()
-      let shouldReclaimSidebar = isFullWidth || Boolean(settings.collapsibleSearch)
       let alignment = settings.timelineAlignment || 'default'
 
-      if (shouldReclaimSidebar) {
+      if (isFullWidth) {
         cssRules.push(`
           ${grid} {
             grid-template-columns: minmax(0, 1fr) !important;
+          }
+          ${main} {
+            --x-timeline-max-width: none !important;
+            max-width: none !important;
+            width: 100% !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
           }
         `)
         if (!settings.collapsibleSearch) {
@@ -18637,19 +18639,6 @@ const configureCss = (() => {
             }
           `)
         }
-      }
-
-      if (isFullWidth) {
-        // Timelines and their loading skeletons share this width token
-        cssRules.push(`
-          ${main} {
-            --x-timeline-max-width: none !important;
-            max-width: none !important;
-            width: 100% !important;
-            margin-left: 0 !important;
-            margin-right: 0 !important;
-          }
-        `)
         if (!settings.fullWidthMedia) {
           // Portrait media can be narrower than the normal tweet content width
           cssRules.push(`
@@ -18667,40 +18656,49 @@ const configureCss = (() => {
             timelineWidthPx = w
           }
         }
+        let wrapperWidth = timelineWidthPx + 390
 
-        let timelineMarginRule = ''
+        let gridMarginRule = ''
         if (alignment === 'left') {
-          timelineMarginRule = `
+          gridMarginRule = `
             margin-left: 0 !important;
             margin-right: auto !important;
           `
         } else if (alignment === 'right') {
-          timelineMarginRule = shouldReclaimSidebar ? `
+          gridMarginRule = `
             margin-left: auto !important;
             margin-right: 16px !important;
-          ` : `
-            margin-left: auto !important;
-            margin-right: 24px !important;
           `
         } else {
-          timelineMarginRule = `
-            margin-left: auto !important;
-            margin-right: auto !important;
+          gridMarginRule = `
+            margin: 0 auto !important;
           `
         }
 
-        if (!isDefaultWidth || alignment !== 'default' || shouldReclaimSidebar) {
-          cssRules.push(`
-            ${main} {
-              ${!isDefaultWidth ? `
-                --x-timeline-max-width: ${timelineWidthPx}px !important;
-                max-width: ${timelineWidthPx}px !important;
-                width: ${timelineWidthPx}px !important;
-              ` : ''}
-              ${timelineMarginRule}
-            }
-          `)
-        }
+        cssRules.push(`
+          ${grid} {
+            width: ${wrapperWidth}px !important;
+            max-width: 100% !important;
+            ${gridMarginRule}
+            box-sizing: border-box !important;
+          }
+          ${main} {
+            --x-timeline-max-width: ${timelineWidthPx}px !important;
+            max-width: ${timelineWidthPx}px !important;
+            width: ${timelineWidthPx}px !important;
+            margin: 0 !important;
+            box-sizing: border-box !important;
+          }
+          ${main} + aside {
+            width: 350px !important;
+            min-width: 350px !important;
+            max-width: 350px !important;
+            margin-left: 40px !important;
+            margin-right: 0 !important;
+            ${settings.collapsibleSearch ? 'visibility: hidden !important; overflow: visible !important;' : ''}
+            box-sizing: border-box !important;
+          }
+        `)
       }
     }
 

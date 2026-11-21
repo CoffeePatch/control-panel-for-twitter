@@ -1158,14 +1158,17 @@ describe('Timeline width layout decoupling and collapsible search CSS rules', ()
 })
 
 describe('Timeline alignment, width geometry decoupling, and resting search button styling', () => {
-  function getTimelineAlignmentMargins(alignment, shouldReclaimSidebar = false) {
+  function getTimelineWrapperMargins(alignment) {
     if (alignment === 'left') {
-      return { marginLeft: '0 !important', marginRight: 'auto !important' }
+      return {
+        marginLeft: '0 !important',
+        marginRight: 'auto !important',
+      }
     }
     if (alignment === 'right') {
       return {
         marginLeft: 'auto !important',
-        marginRight: shouldReclaimSidebar ? '16px !important' : '24px !important',
+        marginRight: '16px !important',
       }
     }
     // 'default' and 'center' are identical centered placement
@@ -1182,12 +1185,10 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
     timelineWidth = 'default',
     timelineAlignment = 'default',
     isFullWidth = false,
-    collapsibleSearch = false,
   }) {
     const navWidth = showLabels === 'always' ? 275 : 68
     const nav = { left: 0, right: navWidth, width: navWidth }
     const full = isFullWidth || timelineWidth === 'full'
-    const shouldReclaimSidebar = full || Boolean(collapsibleSearch)
 
     if (full) {
       const primary = { left: navWidth, right: viewportWidth, width: viewportWidth - navWidth }
@@ -1196,63 +1197,60 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
 
     const widthInt = timelineWidth === 'default' ? 600 : parseInt(timelineWidth, 10)
     const primaryWidth = Number.isNaN(widthInt) ? 600 : widthInt
+    const sidebarWidth = 350
+    const gap = 40
+    const wrapperWidth = primaryWidth + sidebarWidth + gap
 
-    let sidebar = null
-    let availableRight = viewportWidth
-
-    if (!shouldReclaimSidebar) {
-      const sidebarWidth = 350
-      const sidebarMarginRight = 16
-      const sidebarRight = viewportWidth - sidebarMarginRight
-      const sidebarLeft = sidebarRight - sidebarWidth
-      sidebar = { left: sidebarLeft, right: sidebarRight, width: sidebarWidth }
-      availableRight = sidebarLeft
-    }
-
+    const availableRight = viewportWidth
     let primaryLeft = 0
     let primaryRight = 0
+    let sidebarLeft = 0
+    let sidebarRight = 0
 
     if (timelineAlignment === 'left') {
       primaryLeft = navWidth
       primaryRight = navWidth + primaryWidth
+      sidebarLeft = primaryRight + gap
+      sidebarRight = sidebarLeft + sidebarWidth
     } else if (timelineAlignment === 'right') {
-      const rightGap = shouldReclaimSidebar ? 16 : 24
-      primaryRight = availableRight - rightGap
+      sidebarRight = availableRight - 16
+      sidebarLeft = sidebarRight - sidebarWidth
+      primaryRight = sidebarLeft - gap
       primaryLeft = primaryRight - primaryWidth
     } else {
-      // default / center: horizontally centered in available space between nav and availableRight
+      // default / center: horizontally centered content block (timeline + sidebar = 990px)
       const availableSpace = availableRight - navWidth
-      const extraSpace = availableSpace - primaryWidth
+      const extraSpace = availableSpace - wrapperWidth
       const autoMargin = extraSpace / 2
       primaryLeft = navWidth + autoMargin
       primaryRight = primaryLeft + primaryWidth
+      sidebarLeft = primaryRight + gap
+      sidebarRight = sidebarLeft + sidebarWidth
     }
 
     const primary = { left: primaryLeft, right: primaryRight, width: primaryWidth }
-    return { nav, primary, sidebar }
+    const sidebar = { left: sidebarLeft, right: sidebarRight, width: sidebarWidth }
+    return { nav, primary, sidebar, wrapperWidth }
   }
 
   test('default and center alignments produce identical centered margins', () => {
-    const defaultMargins = getTimelineAlignmentMargins('default')
-    const centerMargins = getTimelineAlignmentMargins('center')
+    const defaultMargins = getTimelineWrapperMargins('default')
+    const centerMargins = getTimelineWrapperMargins('center')
     expect(defaultMargins).toEqual(centerMargins)
     expect(defaultMargins.marginLeft).toBe('auto !important')
     expect(defaultMargins.marginRight).toBe('auto !important')
   })
 
   test('left alignment anchors to left edge with auto right margin', () => {
-    const leftMargins = getTimelineAlignmentMargins('left')
+    const leftMargins = getTimelineWrapperMargins('left')
     expect(leftMargins.marginLeft).toBe('0 !important')
     expect(leftMargins.marginRight).toBe('auto !important')
   })
 
-  test('right alignment anchors to right edge with 16px when sidebar is reclaimed, and 24px when not', () => {
-    const rightReclaimed = getTimelineAlignmentMargins('right', true)
-    const rightStandard = getTimelineAlignmentMargins('right', false)
-    expect(rightReclaimed.marginLeft).toBe('auto !important')
-    expect(rightReclaimed.marginRight).toBe('16px !important')
-    expect(rightStandard.marginLeft).toBe('auto !important')
-    expect(rightStandard.marginRight).toBe('24px !important')
+  test('right alignment anchors to right edge with 16px right margin', () => {
+    const rightMargins = getTimelineWrapperMargins('right')
+    expect(rightMargins.marginLeft).toBe('auto !important')
+    expect(rightMargins.marginRight).toBe('16px !important')
   })
 
   test('navigation rail width is constant across showLabels modes', () => {
@@ -1261,12 +1259,11 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
     expect(getNavigationRailWidth('never')).toBe('68px')
   })
 
-  test('simulated geometry verifies navigation rail and sidebar geometry remain 100% constant across all alignment modes', () => {
+  test('simulated geometry verifies navigation rail and sidebar width remain 100% constant across all alignment modes', () => {
     const alignments = ['default', 'center', 'left', 'right']
     const widths = ['default', '650', '700', '750', '800']
 
     let baselineNav = null
-    let baselineSidebar = null
 
     for (const align of alignments) {
       for (const w of widths) {
@@ -1279,12 +1276,10 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
 
         if (!baselineNav) {
           baselineNav = geo.nav
-          baselineSidebar = geo.sidebar
         } else {
           // Navigation rail must be strictly invariant
           expect(geo.nav).toEqual(baselineNav)
-          // Sidebar geometry must be strictly invariant
-          expect(geo.sidebar).toEqual(baselineSidebar)
+          expect(geo.sidebar.width).toBe(350)
         }
       }
     }
@@ -1312,13 +1307,13 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
     expect(geo800.primary.right).toBe(geo700.primary.right + 100)
   })
 
-  test('simulated geometry verifies right alignment keeps primary.right fixed while left expands', () => {
+  test('simulated geometry verifies right alignment keeps sidebar.right fixed while left expands', () => {
     const geo600 = simulateLayoutGeometry({ timelineWidth: '600', timelineAlignment: 'right' })
     const geo700 = simulateLayoutGeometry({ timelineWidth: '700', timelineAlignment: 'right' })
     const geo800 = simulateLayoutGeometry({ timelineWidth: '800', timelineAlignment: 'right' })
 
-    expect(geo600.primary.right).toBe(geo700.primary.right)
-    expect(geo700.primary.right).toBe(geo800.primary.right)
+    expect(geo600.sidebar.right).toBe(geo700.sidebar.right)
+    expect(geo700.sidebar.right).toBe(geo800.sidebar.right)
 
     expect(geo600.primary.left).toBe(geo700.primary.left + 100)
     expect(geo700.primary.left).toBe(geo800.primary.left + 100)
@@ -1329,9 +1324,9 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
     const geo700 = simulateLayoutGeometry({ timelineWidth: '700', timelineAlignment: 'center' })
     const geo800 = simulateLayoutGeometry({ timelineWidth: '800', timelineAlignment: 'center' })
 
-    const center600 = (geo600.primary.left + geo600.primary.right) / 2
-    const center700 = (geo700.primary.left + geo700.primary.right) / 2
-    const center800 = (geo800.primary.left + geo800.primary.right) / 2
+    const center600 = (geo600.primary.left + geo600.sidebar.right) / 2
+    const center700 = (geo700.primary.left + geo700.sidebar.right) / 2
+    const center800 = (geo800.primary.left + geo800.sidebar.right) / 2
 
     expect(center600).toBe(center700)
     expect(center700).toBe(center800)

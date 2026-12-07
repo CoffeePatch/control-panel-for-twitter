@@ -4335,6 +4335,7 @@ function patchRequests({patchUrl, shouldPatchBody, patchBody, patchResponse}) {
             if (
               this.status === 200 &&
               this.responseText &&
+              shouldCacheMediaFromResponses() &&
               /(api\.)?(twitter|x)\.com\/(i\/api\/)?(2|graphql|1\.1)\//i.test(reqUrl)
             ) {
               extractAndCacheMediaFromResponse(this.responseText)
@@ -4369,6 +4370,7 @@ function patchRequests({patchUrl, shouldPatchBody, patchBody, patchResponse}) {
               settings &&
               response &&
               response.ok &&
+              shouldCacheMediaFromResponses() &&
               /(api\.)?(twitter|x)\.com\/(i\/api\/)?(2|graphql|1\.1)\//i.test(url)
             ) {
               let clone = response.clone()
@@ -4751,7 +4753,18 @@ function recordTweetData(info) {
   }
 }
 
+/**
+ * Download filename/metadata resolution and the full-view media grid are the
+ * only consumers of the cached media entities. Parsing every API response for
+ * them is wasted work while both features are off.
+ * @returns {boolean}
+ */
+function shouldCacheMediaFromResponses() {
+  return Boolean(enabled && settings && (settings.downloadMedia || settings.mediaView === 'full'))
+}
+
 function extractAndCacheMediaFromResponse(responseText) {
+  if (!shouldCacheMediaFromResponses()) return
   try {
     let data = JSON.parse(responseText)
     extractMediaEntities(data)
@@ -5161,6 +5174,118 @@ function generateMediaFilename(
   return `${baseWithoutExt}${indexStr}.${cleanExt}`
 }
 
+/**
+ * Re-adds download buttons to every mounted Tweet, or removes them all.
+ * Covers both DOM dialects: rweb renders `article[data-testid="tweet"]` while
+ * xweb renders the Tweet wrapper holding `data-href`.
+ * @param {{tweakModal?: boolean}} [options] rweb also tweaks the media modal
+ */
+function refreshDownloadButtons({ tweakModal = false } = {}) {
+  if (!enabled || !settings?.downloadMedia) {
+    document
+      .querySelectorAll('.cpft_download_action, .cpft_quote_download_action')
+      .forEach((el) => el.remove())
+    return
+  }
+  document.querySelectorAll('article[data-testid="tweet"], div[data-href]').forEach(($tw) => {
+    addDownloadButton($tw)
+  })
+  if (tweakModal) {
+    let $modal = document.querySelector('[aria-modal="true"]')
+    if ($modal) tweakMediaModal($modal)
+  }
+}
+
+/**
+ * Shows the outcome of one click on a button, then restores its idle state.
+ * `disabled` is set by the click handler and only cleared here.
+ * @param {HTMLButtonElement} $btn
+ * @param {string} idleTitle
+ * @param {string} state 'cpft_error' or 'cpft_success'
+ * @param {string} title
+ */
+function showButtonOutcome($btn, idleTitle, state, title) {
+  $btn.classList.remove('cpft_loading')
+  $btn.classList.add(state)
+  $btn.setAttribute('title', title)
+  setTimeout(() => {
+    $btn.classList.remove('cpft_success', 'cpft_error')
+    $btn.setAttribute('title', idleTitle)
+    $btn.disabled = false
+  }, 2500)
+}
+
+/**
+ * Correlates each submitted URL with the outcome the extension reports for it,
+ * so a button can show progress until the download is refused or accepted.
+ */
+const DOWNLOAD_RESULT_TIMEOUT_MS = 15000
+/** @type {Map<string, {resolve: (accepted: boolean) => void, timer: any}>} */
+const pendingDownloadResults = new Map()
+
+document.addEventListener('cpftDownloadResult', (event) => {
+  let detail = /** @type {any} */ (event).detail
+  let pending = detail?.url ? pendingDownloadResults.get(detail.url) : null
+  if (!pending) return
+  pendingDownloadResults.delete(detail.url)
+  clearTimeout(pending.timer)
+  pending.resolve(detail.success === true)
+})
+
+/**
+ * Submits URLs for download and resolves each once the extension accepts or
+ * refuses it, in submission order. A missing answer resolves false so a button
+ * can never stay in its progress state.
+ * @param {{url: string, filename: string, subfolder: string}[]} requests
+ * @returns {Promise<boolean[]>}
+ */
+function requestMediaDownloads(requests) {
+  let submitted = requests.map(
+    ({ url, filename, subfolder }) =>
+      new Promise((resolve) => {
+        // Register before dispatching: the bridge may answer synchronously
+        let timer = setTimeout(() => {
+          pendingDownloadResults.delete(url)
+          resolve(false)
+        }, DOWNLOAD_RESULT_TIMEOUT_MS)
+        pendingDownloadResults.set(url, {
+          resolve: (accepted) => {
+            clearTimeout(timer)
+            resolve(accepted)
+          },
+          timer,
+        })
+        document.dispatchEvent(
+          new CustomEvent('cpftDownloadMedia', { detail: { url, filename, subfolder } }),
+        )
+      }),
+  )
+  return Promise.all(submitted)
+}
+
+/**
+ * Shows the aggregated outcome of the downloads submitted by one click.
+ * @param {HTMLButtonElement} $btn
+ * @param {string} defaultTitle
+ * @param {number} submitted
+ * @param {number} accepted
+ */
+function applyDownloadOutcome($btn, defaultTitle, submitted, accepted) {
+  if (accepted === submitted) {
+    showButtonOutcome($btn, defaultTitle, 'cpft_success', 'Download started')
+  } else if (accepted === 0) {
+    showButtonOutcome($btn, defaultTitle, 'cpft_error', 'Download failed')
+  } else {
+    // Partially accepted: some files started, others were refused
+    showButtonOutcome(
+      $btn,
+      defaultTitle,
+      'cpft_error',
+      `Started ${accepted} of ${submitted} downloads`,
+    )
+  }
+}
+
 function addDownloadButton($tweetOrContainer) {
   if (!enabled || !settings?.downloadMedia) return
   if (!$tweetOrContainer) return
@@ -5187,10 +5312,11 @@ function addDownloadButton($tweetOrContainer) {
     )
   if (!hasMedia && !isIndividualPage) return
 
+  // xweb marks actions with data-engagement-action, rweb with data-testid
   let $actionBar = $tweetOrContainer.matches?.('[role="group"]')
     ? $tweetOrContainer
     : $tweetOrContainer.querySelector?.(
-        '[role="group"]:has([data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="like"], [data-testid="unlike"], [data-testid="bookmark"], [aria-label*="Like" i], [aria-label*="Reply" i], [aria-label*="Share" i])',
+        '[role="group"]:has([data-engagement-action="like"], [data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="like"], [data-testid="unlike"], [data-testid="bookmark"], [aria-label*="Like" i], [aria-label*="Reply" i], [aria-label*="Share" i])',
       ) ||
       (isModal ? $tweetOrContainer.querySelector?.('[role="group"]') : null)
   if (!$actionBar) return
@@ -5228,64 +5354,37 @@ function addDownloadButton($tweetOrContainer) {
       let mediaItems = resolveTweetMedia($tweetOrContainer)
       if (!mediaItems || mediaItems.length === 0) {
         log('No downloadable media could be resolved for tweet')
-        $btn.classList.remove('cpft_loading')
-        $btn.classList.add('cpft_error')
-        $btn.setAttribute('title', 'Media not available')
-        setTimeout(() => {
-          $btn.classList.remove('cpft_error')
-          $btn.setAttribute('title', 'Download media')
-          $btn.disabled = false
-        }, 2000)
+        showButtonOutcome($btn, 'Download media', 'cpft_error', 'Media not available')
         return
       }
 
       let metadata = getTweetMetadata($tweetOrContainer)
       let downloadTimestamp = new Date()
-      for (let i = 0; i < mediaItems.length; i++) {
-        let item = mediaItems[i]
-        let effectiveMetadata = {
+      let downloads = mediaItems.map((item, i) => {
+        let itemMetadata = {
           ...metadata,
           ...(item.metadata || {}),
-        }
-        let itemMetadata = {
-          ...effectiveMetadata,
           type: item.type,
           downloadTimestamp,
         }
-        let filename = generateMediaFilename(
-          itemMetadata,
-          i,
-          mediaItems.length,
-          item.ext,
-          settings.downloadFilenameFormat,
-        )
-        document.dispatchEvent(
-          new CustomEvent('cpftDownloadMedia', {
-            detail: {
-              url: item.url,
-              filename,
-              subfolder: settings.downloadSubfolder || '',
-              tweetId: effectiveMetadata.tweetId || metadata?.tweetId,
-              username: effectiveMetadata.username || metadata?.username,
-            },
-          }),
-        )
-      }
+        return {
+          url: item.url,
+          filename: generateMediaFilename(
+            itemMetadata,
+            i,
+            mediaItems.length,
+            item.ext,
+            settings.downloadFilenameFormat,
+          ),
+          subfolder: settings.downloadSubfolder || '',
+        }
+      })
 
-      $btn.classList.remove('cpft_loading')
-      $btn.classList.add('cpft_success')
-      setTimeout(() => {
-        $btn.classList.remove('cpft_success')
-        $btn.disabled = false
-      }, 2500)
+      let results = await requestMediaDownloads(downloads)
+      applyDownloadOutcome($btn, 'Download media', results.length, results.filter(Boolean).length)
     } catch (err) {
       error('Download error:', err)
-      $btn.classList.remove('cpft_loading')
-      $btn.classList.add('cpft_error')
-      setTimeout(() => {
-        $btn.classList.remove('cpft_error')
-        $btn.disabled = false
-      }, 2000)
+      showButtonOutcome($btn, 'Download media', 'cpft_error', 'Download failed')
     }
   })
 
@@ -5350,64 +5449,37 @@ function addQuoteDownloadButton($quoteCard) {
       let mediaItems = resolveTweetMedia($quoteCard)
       if (!mediaItems || mediaItems.length === 0) {
         log('No downloadable media resolved for quoted tweet')
-        $btn.classList.remove('cpft_loading')
-        $btn.classList.add('cpft_error')
-        $btn.setAttribute('title', 'Media not available')
-        setTimeout(() => {
-          $btn.classList.remove('cpft_error')
-          $btn.setAttribute('title', 'Download quoted media')
-          $btn.disabled = false
-        }, 2000)
+        showButtonOutcome($btn, 'Download quoted media', 'cpft_error', 'Media not available')
         return
       }
 
       let metadata = getTweetMetadata($quoteCard)
       let downloadTimestamp = new Date()
-      for (let i = 0; i < mediaItems.length; i++) {
-        let item = mediaItems[i]
-        let effectiveMetadata = {
+      let downloads = mediaItems.map((item, i) => {
+        let itemMetadata = {
           ...metadata,
           ...(item.metadata || {}),
-        }
-        let itemMetadata = {
-          ...effectiveMetadata,
           type: item.type,
           downloadTimestamp,
         }
-        let filename = generateMediaFilename(
-          itemMetadata,
-          i,
-          mediaItems.length,
-          item.ext,
-          settings.downloadFilenameFormat,
-        )
-        document.dispatchEvent(
-          new CustomEvent('cpftDownloadMedia', {
-            detail: {
-              url: item.url,
-              filename,
-              subfolder: settings.downloadSubfolder || '',
-              tweetId: effectiveMetadata.tweetId || metadata?.tweetId,
-              username: effectiveMetadata.username || metadata?.username,
-            },
-          }),
-        )
-      }
+        return {
+          url: item.url,
+          filename: generateMediaFilename(
+            itemMetadata,
+            i,
+            mediaItems.length,
+            item.ext,
+            settings.downloadFilenameFormat,
+          ),
+          subfolder: settings.downloadSubfolder || '',
+        }
+      })
 
-      $btn.classList.remove('cpft_loading')
-      $btn.classList.add('cpft_success')
-      setTimeout(() => {
-        $btn.classList.remove('cpft_success')
-        $btn.disabled = false
-      }, 2500)
+      let results = await requestMediaDownloads(downloads)
+      applyDownloadOutcome($btn, 'Download quoted media', results.length, results.filter(Boolean).length)
     } catch (err) {
       error('Quote download error:', err)
-      $btn.classList.remove('cpft_loading')
-      $btn.classList.add('cpft_error')
-      setTimeout(() => {
-        $btn.classList.remove('cpft_error')
-        $btn.disabled = false
-      }, 2000)
+      showButtonOutcome($btn, 'Download quoted media', 'cpft_error', 'Download failed')
     }
   })
 
@@ -16839,25 +16911,10 @@ function onSettingsChanged(changedSettings = new Set()) {
   }
 
   if (changedSettings.has('downloadMedia')) {
-    if (!settings.downloadMedia) {
-      document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
-    } else {
-      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
-        addDownloadButton($tw)
-      })
-      let modal = document.querySelector('[aria-modal="true"]')
-      if (modal) tweakMediaModal(modal)
-    }
+    refreshDownloadButtons({tweakModal: true})
   }
   if (changedSettings.has('downloadIconPosition')) {
-    document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
-    if (settings.downloadMedia) {
-      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
-        addDownloadButton($tw)
-      })
-      let modal = document.querySelector('[aria-modal="true"]')
-      if (modal) tweakMediaModal(modal)
-    }
+    refreshDownloadButtons({tweakModal: true})
   }
 
   if (
@@ -19950,6 +20007,16 @@ function processTimelineItems($items, timelineId) {
     if (type == 'INLINE_PROMPT') hidden = settings.hideInlinePrompts
     $item.classList.toggle('HiddenAd', ad)
     $item.classList.toggle('HiddenTweet', hidden)
+    // Download buttons are added by the Tweet processors elsewhere; generic
+    // feed rows reach this path instead. A row holds one Tweet, or several when
+    // grouped as a thread, and focused Tweets have their own processor.
+    if (!hidden && settings.downloadMedia && type != 'FOCUSED_TWEET') {
+      let tweets = $item.hasAttribute('data-href') ? [$item] :
+        type == 'THREAD' ? Array.from($item.children) : [$item.children[0]]
+      for (let $tweet of tweets) {
+        if ($tweet && getTweetType($tweet) != null) addDownloadButton($tweet)
+      }
+    }
   }
 }
 
@@ -20227,6 +20294,28 @@ function observeNotificationClasses($list, timelineId, {isCurrent, onRestore}) {
 }
 
 /**
+ * X reuses mounted elements when virtual scrolling swaps a row's Tweet. The
+ * replaced content is not reported as a changed item, so a download button can
+ * be left behind on the old Tweet or lost with it. Re-add only the missing
+ * buttons for the mounted Tweets, using the existing observers and the same
+ * `addDownloadButton()` used by the page processors.
+ * @param {Element[]} items
+ */
+function ensureDownloadButtons(items) {
+  if (!enabled || !settings?.downloadMedia) return
+  for (let $item of items) {
+    if ($item.classList.contains('HiddenAd') || $item.classList.contains('HiddenTweet')) continue
+    // A row wrapper holds one Tweet, or several when it groups a thread
+    let candidates = $item.hasAttribute('data-href') ? [$item] : Array.from($item.children)
+    for (let $tweet of candidates) {
+      if (!$tweet.matches('div[data-href]')) continue
+      if ($tweet.querySelector('.cpft_download_action')) continue
+      addDownloadButton($tweet)
+    }
+  }
+}
+
+/**
  * Tracks mounted rows as they enter and leave the virtualized list.
  * @param {HTMLDivElement} $timeline
  * @param {string} timelineId
@@ -20297,6 +20386,7 @@ function observeTimelineItems($timeline, timelineId, onItemsChanged, {
     }
     processedItems = nextItems
     notificationClasses?.update(items)
+    ensureDownloadButtons(items)
     hiddenRows = syncTimelineRowSizes($list, hiddenRows)
     if (debug && debugLogTimelineStats) {
       let categories = {}
@@ -21004,21 +21094,10 @@ function onSettingsChanged(changedSettings = new Set()) {
     teardownVideoDiagnostics()
   }
   if (changedSettings.has('downloadMedia')) {
-    if (!settings.downloadMedia) {
-      document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
-    } else {
-      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
-        addDownloadButton($tw)
-      })
-    }
+    refreshDownloadButtons()
   }
   if (changedSettings.has('downloadIconPosition')) {
-    document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
-    if (settings.downloadMedia) {
-      document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
-        addDownloadButton($tw)
-      })
-    }
+    refreshDownloadButtons()
   }
   if (
     changedSettings.has('mediaView') ||

@@ -380,6 +380,7 @@ function handleOpenTab(message, sender) {
  * @property {string} fullPath
  * @property {number} timestamp
  * @property {(response: any) => void} sendResponse
+ * @property {boolean} responded
  * @property {number} [downloadId]
  * @property {boolean} [determined]
  * @property {boolean} [timedOut]
@@ -389,24 +390,71 @@ function handleOpenTab(message, sender) {
 /** @type {Map<string, { inFlight: PendingDownloadEntry | null, timedOut: PendingDownloadEntry[], queue: PendingDownloadEntry[] }>} */
 const downloadQueuesByUrl = new Map()
 
-/** @type {Map<number, PendingDownloadEntry>} */
+/** How long a request may wait for the browser before it is failed. */
+const PENDING_DOWNLOAD_TIMEOUT_MS = 60000
+
+/**
+ * File naming is only applied when the browser can veto/suggest a filename.
+ * Without that signal the request settles as soon as it is accepted, and
+ * tracking download ids would only leak memory.
+ * @type {Map<number, PendingDownloadEntry>}
+ */
 const pendingDownloadsById = new Map()
 
 const hasOnDeterminingFilenameSupport =
   typeof chrome !== 'undefined' &&
   typeof chrome.downloads?.onDeterminingFilename?.addListener === 'function'
 
+/**
+ * Settles a request exactly once, so a pruned or timed-out entry can no longer
+ * look like a completed transfer to the caller.
+ * @param {PendingDownloadEntry} entry
+ * @param {{success: boolean, downloadId?: number, error?: string}} response
+ */
+function respondToEntry(entry, response) {
+  if (entry.responded) return
+  entry.responded = true
+  try {
+    entry.sendResponse(response)
+  } catch (error) {
+    console.error('[CPFT] Error settling download request:', error)
+  }
+}
+
+/**
+ * Fails queued requests which outlived the wait window. Callers waiting on a
+ * response must never be dropped silently.
+ * @param {PendingDownloadEntry[]} entries
+ */
+function failExpiredEntries(entries) {
+  for (const entry of entries) {
+    respondToEntry(entry, { success: false, error: 'Download request expired' })
+  }
+}
+
+/**
+ * Drops and fails the entries that outlived the wait window, so a caller
+ * waiting on a response is never left unanswered.
+ * @param {PendingDownloadEntry[]} entries
+ * @param {number} now
+ * @returns {PendingDownloadEntry[]} the entries still waiting
+ */
+function pruneExpiredEntries(entries, now) {
+  const expired = entries.filter((entry) => now - entry.timestamp >= PENDING_DOWNLOAD_TIMEOUT_MS)
+  failExpiredEntries(expired)
+  return entries.filter((entry) => now - entry.timestamp < PENDING_DOWNLOAD_TIMEOUT_MS)
+}
+
 function cleanupStalePendingDownloads() {
   const now = Date.now()
   for (const [url, urlState] of downloadQueuesByUrl.entries()) {
-    if (urlState.inFlight && now - urlState.inFlight.timestamp >= 60000) {
+    if (urlState.inFlight && now - urlState.inFlight.timestamp >= PENDING_DOWNLOAD_TIMEOUT_MS) {
       if (urlState.inFlight.watchdogTimer) clearTimeout(urlState.inFlight.watchdogTimer)
+      respondToEntry(urlState.inFlight, { success: false, error: 'Download request expired' })
       urlState.inFlight = null
     }
-    if (urlState.timedOut) {
-      urlState.timedOut = urlState.timedOut.filter((e) => now - e.timestamp < 60000)
-    }
-    urlState.queue = urlState.queue.filter((e) => now - e.timestamp < 60000)
+    if (urlState.timedOut) urlState.timedOut = pruneExpiredEntries(urlState.timedOut, now)
+    urlState.queue = pruneExpiredEntries(urlState.queue, now)
     if (
       !urlState.inFlight &&
       (!urlState.timedOut || urlState.timedOut.length === 0) &&
@@ -416,7 +464,7 @@ function cleanupStalePendingDownloads() {
     }
   }
   for (const [id, entry] of pendingDownloadsById.entries()) {
-    if (now - entry.timestamp >= 60000) {
+    if (now - entry.timestamp >= PENDING_DOWNLOAD_TIMEOUT_MS) {
       pendingDownloadsById.delete(id)
     }
   }
@@ -477,29 +525,33 @@ function startDownloadEntry(urlState, entry) {
         if (entry.downloadId) {
           pendingDownloadsById.delete(entry.downloadId)
         }
-        entry.sendResponse({ success: false, error: chrome.runtime.lastError.message })
+        respondToEntry(entry, { success: false, error: chrome.runtime.lastError.message })
         advanceUrlQueue(entry.url, entry)
         return
       }
 
       entry.downloadId = downloadId
+      if (!hasOnDeterminingFilenameSupport) {
+        // The request is accepted; file naming and completion are not tracked
+        if (entry.watchdogTimer) clearTimeout(entry.watchdogTimer)
+        respondToEntry(entry, { success: true, downloadId })
+        advanceUrlQueue(entry.url, entry)
+        return
+      }
+
       if (!entry.determined) {
         pendingDownloadsById.set(downloadId, entry)
       } else {
         pendingDownloadsById.delete(downloadId)
       }
 
-      entry.sendResponse({ success: true, downloadId })
-
-      if (!hasOnDeterminingFilenameSupport) {
-        if (entry.watchdogTimer) clearTimeout(entry.watchdogTimer)
-        advanceUrlQueue(entry.url, entry)
-      }
+      respondToEntry(entry, { success: true, downloadId })
     },
   )
 }
 
 if (
+  hasOnDeterminingFilenameSupport &&
   typeof chrome !== 'undefined' &&
   typeof chrome.downloads?.onCreated?.addListener === 'function'
 ) {
@@ -612,10 +664,7 @@ if (hasOnDeterminingFilenameSupport) {
   })
 }
 
-if (
-  typeof chrome !== 'undefined' &&
-  typeof chrome.downloads?.onErased?.addListener === 'function'
-) {
+if (hasOnDeterminingFilenameSupport) {
   chrome.downloads.onErased.addListener((downloadId) => {
     pendingDownloadsById.delete(downloadId)
   })
@@ -658,6 +707,7 @@ function handleDownloadMedia(message, sendResponse) {
     fullPath,
     timestamp: Date.now(),
     sendResponse,
+    responded: false,
     determined: false,
   }
 

@@ -178,10 +178,29 @@ document.addEventListener('cpftDownloadMedia', (event) => {
       filename,
       subfolder,
     },
-    () => {
+    (response) => {
       if (chrome.runtime.lastError) {
         console.error('[CPFT] Download error:', chrome.runtime.lastError.message)
+        document.dispatchEvent(
+          new CustomEvent('cpftDownloadResult', {
+            detail: { url, success: false, error: chrome.runtime.lastError.message },
+          }),
+        )
+        return
       }
+      // The background rejects unauthorized hosts, expired requests and refused downloads
+      if (response && response.success === false) {
+        console.error('[CPFT] Download rejected:', response.error || 'unknown error')
+        document.dispatchEvent(
+          new CustomEvent('cpftDownloadResult', {
+            detail: { url, success: false, error: response.error || 'Download rejected' },
+          }),
+        )
+        return
+      }
+      document.dispatchEvent(
+        new CustomEvent('cpftDownloadResult', { detail: { url, success: true } }),
+      )
     },
   )
 })

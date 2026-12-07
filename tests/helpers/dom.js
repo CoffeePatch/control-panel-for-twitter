@@ -333,6 +333,20 @@ class ShimElement {
    */
   static onMutate = null
 
+  /** Upper-case element name, as the DOM exposes it */
+  get tagName() {
+    return this.localName.toUpperCase()
+  }
+
+  get nodeName() {
+    return this.tagName
+  }
+
+  /** Needed by assertion libraries that pretty-print a diff of elements */
+  getAttributeNames() {
+    return Object.keys(this.attributes)
+  }
+
   /** @param {string} name */
   getAttribute(name) {
     return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null
@@ -476,6 +490,33 @@ class ShimElement {
     ShimElement.onMutate?.([{ type: 'childList', target: this.parentElement, addedNodes: [] }])
     this.parentElement = null
     this.isConnected = false
+  }
+
+  /**
+   * Documents the relative order of two nodes the way the real API does, which
+   * the media collector uses to restore X's media order.
+   * @param {ShimElement} other
+   */
+  compareDocumentPosition(other) {
+    if (other === this) return 0
+    const order = []
+    /** @param {ShimElement} el */
+    const visit = (el) => {
+      order.push(el)
+      for (const child of el.children) visit(child)
+    }
+    /** @param {ShimElement} el */
+    const rootOf = (el) => {
+      let node = el
+      while (node.parentElement) node = node.parentElement
+      return node
+    }
+    visit(rootOf(this))
+    const mine = order.indexOf(this)
+    const theirs = order.indexOf(other)
+    if (theirs === -1) return 1 // other is in a different tree
+    // Bit values match the DOM spec constants
+    return theirs > mine ? 4 : 2
   }
 
   /** Detaches like removal but keeps the shim connectable again on insert */
@@ -720,6 +761,33 @@ export function installContentGlobals(options = {}) {
   vi.stubGlobal('document', document)
   vi.stubGlobal('location', windowStub.location)
   vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 Chrome/120' })
+  // The media collector reads one position bit, and assertions use `instanceof`.
+  // A real element class would need a full prototype chain, so the constructor
+  // is kept callable only for the `instanceof` brand check.
+  const NodeStub = /** @type {any} */ (function Node() {})
+  NodeStub.DOCUMENT_POSITION_FOLLOWING = 4
+  vi.stubGlobal('Node', NodeStub)
+  // Brand checks in the media code only need a working `instanceof`
+  vi.stubGlobal('HTMLElement', ShimElement)
+  // High-resolution image swaps never fire load events here; the code paths
+  // that use them only need the element to exist
+  vi.stubGlobal(
+    'Image',
+    class Image {
+      constructor() {
+        this.decoding = ''
+        this.src = ''
+        this.onload = null
+      }
+      /** @param {string} url */
+      set src(url) {
+        this._src = url
+      }
+      get src() {
+        return this._src || ''
+      }
+    },
+  )
   vi.stubGlobal('localStorage', createStorage())
   vi.stubGlobal(
     'CustomEvent',

@@ -6172,6 +6172,20 @@ function cleanupSingleVideoElement(el) {
   delete el.dataset?.cpftSingleVideoOwner
 }
 
+/**
+ * Disconnects and forgets the per-Tweet single-video observer. Without the
+ * dataset marker the observer would never have been usable again.
+ * @param {Element|null|undefined} $tweet
+ */
+function releaseSingleVideoObserver($tweet) {
+  if (!$tweet) return
+  let tweetAny = /** @type {any} */ ($tweet)
+  let observer = tweetAny._cpftVideoObserver
+  observer?.disconnect()
+  delete tweetAny._cpftVideoObserver
+  delete tweetAny.dataset?.cpftVideoObserved
+}
+
 function teardownSingleVideoSizing(root, { keepObserver = false } = {}) {
   if (!root) return
 
@@ -6192,11 +6206,7 @@ function teardownSingleVideoSizing(root, { keepObserver = false } = {}) {
   }
 
   if (!keepObserver) {
-    if (/** @type {any} */ (root)._cpftVideoObserver) {
-      /** @type {any} */ (root)._cpftVideoObserver.disconnect()
-      delete /** @type {any} */ (root)._cpftVideoObserver
-    }
-    delete root.dataset?.cpftVideoObserved
+    releaseSingleVideoObserver(root)
   }
 
   if (settings.videoLayoutDiagnostics) {
@@ -6318,10 +6328,19 @@ function processSingleVideoSection(sectionRoot, excludeContainers = []) {
 }
 
 function observeSingleVideoInTweet($tweet) {
-  if (!$tweet || !$tweet.isConnected || $tweet.dataset.cpftVideoObserved) return
-  $tweet.dataset.cpftVideoObserved = 'true'
+  if (!$tweet || !$tweet.isConnected) return
+  // X can hand this wrapper a different Tweet. A fresh element needs its own
+  // observer; the same element must not accumulate a second one.
+  let currentSaved = /** @type {any} */ ($tweet).dataset.cpftVideoObserved
+  let nextSaved = settings.videoLayoutDiagnostics
+    ? JSON.stringify([getTweetMetadata($tweet)?.tweetId || '', settings.mediaView || ''])
+    : 'true'
+  /** @type {any} */
+  let observer = /** @type {any} */ ($tweet)._cpftVideoObserver
+  if (currentSaved == nextSaved && observer) return
+  observer?.disconnect()
 
-  let observer = new MutationObserver((mutations) => {
+  observer = new MutationObserver((mutations) => {
     let shouldProcess = false
     for (let m of mutations) {
       if (m.addedNodes.length > 0) {
@@ -6343,12 +6362,47 @@ function observeSingleVideoInTweet($tweet) {
     }
   })
 
+  $tweet.dataset.cpftVideoObserved = nextSaved
   observer.observe($tweet, { childList: true, subtree: true })
   let tweetAny = /** @type {any} */ ($tweet)
   tweetAny._cpftVideoObserver = observer
 }
 
+/**
+ * Runs one media processor for one Tweet. X's markup changes without notice and
+ * a throw here would also skip the rest of the per-row work (captions,
+ * downloads, diagnostics), so failures are contained at this single boundary
+ * and reported instead of silently swallowed.
+ * @template T
+ * @param {string} name
+ * @param {HTMLElement} $tweet
+ * @param {() => T} fn
+ * @returns {T|undefined}
+ */
+function runMediaProcessor(name, $tweet, fn) {
+  try {
+    return fn()
+  } catch (error) {
+    console.warn('[Control Panel for Twitter] media processing failed:', name, error)
+    reportMediaLifecycleIncident(getTweetMetadata($tweet)?.tweetId || '', 'processor_error', {
+      processor: name,
+      message: String(/** @type {any} */ (error)?.message || error).slice(0, 200),
+      mediaView: settings.mediaView,
+    })
+    return undefined
+  }
+}
+
+/**
+ * @param {HTMLElement} $tweet
+ */
 function processSingleVideoMedia($tweet) {
+  if (!enabled) return
+  return runMediaProcessor('singleVideo', $tweet, () => processSingleVideoMediaImpl($tweet))
+}
+
+/** @param {HTMLElement} $tweet */
+function processSingleVideoMediaImpl($tweet) {
   if (!$tweet || !$tweet.isConnected) return
 
   let quoteContainers = getNestedQuoteContainers($tweet)
@@ -6359,6 +6413,18 @@ function processSingleVideoMedia($tweet) {
 
   processSingleVideoSection($tweet, quoteContainers)
   observeSingleVideoInTweet($tweet)
+
+  // X sometimes replaces a played video with a fresh player. Record it, so a
+  // vanishing video can be told apart from a row that never rendered one.
+  let tweetAny = /** @type {any} */ ($tweet)
+  let $current = $tweet.querySelector('[data-testid="videoPlayer"], video')
+  let $previous = tweetAny._cpftLastVideoElement
+  if ($previous && $current && $previous !== $current && !$previous.isConnected) {
+    reportMediaLifecycleIncident(getTweetMetadata($tweet)?.tweetId || '', 'video_removed', {
+      reason: 'replaced',
+    }, $tweet)
+  }
+  if ($current) tweetAny._cpftLastVideoElement = $current
 
   if (settings.videoLayoutDiagnostics) {
     trackVideoDiagnosticsForTweet($tweet)
@@ -6677,34 +6743,87 @@ function openNativeMedia($media, originalLink, e) {
 }
 
 /**
- * Restores any reparented video elements from a container back to their original DOM positions.
+ * How many restore passes an orphaned player gets before its bookkeeping is
+ * dropped. Bounded so a genuinely gone parent cannot cause endless retries.
+ */
+const MAX_ORPHAN_RESTORE_ATTEMPTS = 3
+
+/**
+ * Restores any reparented video elements from a container back to their
+ * original DOM positions.
  * @param {HTMLElement} container
  */
 function restoreReparentedVideos(container) {
   if (!container) return
   let reparented = container.querySelectorAll('.cpft-reparented-video, [data-testid="videoPlayer"]')
   for (let el of reparented) {
-    let ph = /** @type {any} */ (el)._cpftPlaceholder
+    let elAny = /** @type {any} */ (el)
+    let ph = elAny._cpftPlaceholder
     if (ph && ph.parentNode) {
       ph.parentNode.insertBefore(el, ph)
       ph.remove()
-    } else if (
-      /** @type {any} */ (el)._cpftOriginalParent &&
-      /** @type {any} */ (el)._cpftOriginalParent.isConnected
-    ) {
-      let parent = /** @type {any} */ (el)._cpftOriginalParent
-      let nextSib = /** @type {any} */ (el)._cpftOriginalNextSibling
+      forgetReparentedVideo(el)
+    } else if (elAny._cpftOriginalParent?.isConnected) {
+      let parent = elAny._cpftOriginalParent
+      let nextSib = elAny._cpftOriginalNextSibling
       if (nextSib && nextSib.parentNode === parent) {
         parent.insertBefore(el, nextSib)
       } else {
         parent.appendChild(el)
       }
+      forgetReparentedVideo(el)
+    } else {
+      // X replaced the whole media subtree, so there is no position to return
+      // to that React would still recognise. Appending the player to a guessed
+      // parent would fight React for ownership of a node it no longer tracks,
+      // so the player stays where it is and keeps playing. The bookkeeping is
+      // retained for a few passes in case the Tweet re-renders its home.
+      let attempts = (elAny._cpftRestoreAttempts || 0) + 1
+      elAny._cpftRestoreAttempts = attempts
+      reportMediaLifecycleIncident(getMediaContainerTweetId(container, el), 'restore_orphan', {
+        attempts,
+        hasPlaceholder: Boolean(ph),
+        originalParentConnected: Boolean(elAny._cpftOriginalParent?.isConnected),
+        stillConnected: el.isConnected,
+        insideFullViewGrid: Boolean(el.closest('.cpft-fullview-container')),
+      })
+      // A node whose owner never comes back must not keep stale markers, but
+      // that is only decided after repeated failures, not on the first pass.
+      if (attempts >= MAX_ORPHAN_RESTORE_ATTEMPTS) forgetReparentedVideo(el)
     }
-    el.classList.remove('cpft-reparented-video')
-    delete /** @type {any} */ (el)._cpftPlaceholder
-    delete /** @type {any} */ (el)._cpftOriginalParent
-    delete /** @type {any} */ (el)._cpftOriginalNextSibling
   }
+}
+
+/**
+ * Drops the reparenting bookkeeping once a player is home again, or once its
+ * original position is known to be gone for good.
+ * @param {Element} el
+ */
+function forgetReparentedVideo(el) {
+  let elAny = /** @type {any} */ (el)
+  el.classList.remove('cpft-reparented-video')
+  delete elAny._cpftPlaceholder
+  delete elAny._cpftOriginalParent
+  delete elAny._cpftOriginalNextSibling
+  delete elAny._cpftRestoreAttempts
+}
+
+/**
+ * Resolves the Tweet a media container belongs to, preferring the Tweet the
+ * player came from so incidents stay scoped to one Tweet.
+ * @param {Element|null|undefined} container
+ * @param {Element|null|undefined} [el]
+ * @returns {string}
+ */
+function getMediaContainerTweetId(container, el) {
+  let article = /** @type {Element|null} */ (
+    container?.closest?.('article') || el?.closest?.('article') || null
+  )
+  return (
+    getTweetMetadata(article)?.tweetId ||
+    getTweetMetadata(/** @type {any} */ (article)?.parentElement)?.tweetId ||
+    ''
+  )
 }
 
 /**
@@ -7044,10 +7163,8 @@ function collectMediaItems(root, excludeContainers = []) {
  */
 function teardownSectionCarousel($section) {
   if (!$section) return
-  if (/** @type {any} */ ($section)._cpftVideoMountObserver) {
-    /** @type {any} */ ($section)._cpftVideoMountObserver.disconnect()
-    delete /** @type {any} */ ($section)._cpftVideoMountObserver
-  }
+  // A section being restored must not keep waiting for video players
+  cancelMediaSectionRetry($section)
   let existingStacks = $section.querySelectorAll('.cpft-fullview-container')
   for (let s of existingStacks) {
     restoreReparentedVideos(/** @type {HTMLElement} */ (s))
@@ -7390,6 +7507,70 @@ function createFullViewMediaGrid($container, mediaItems, tweetId) {
 }
 
 /**
+ * How long one wait for delayed video mounting may last before giving up.
+ * Video players mount late when X hydrates a row, so waiting is legitimate;
+ * waiting forever is not.
+ */
+const MEDIA_SECTION_RETRY_MS = 1200
+const MEDIA_SECTION_RETRY_LIMIT = 3
+
+/**
+ * Waits for the remaining video players of one media section, at most a few
+ * times. A single observer and a single timer are reused per section, so the
+ * retry can never overlap itself, and both are cancelled when the video mounts
+ * or the section is torn down.
+ * @param {HTMLElement} sectionRoot
+ * @param {HTMLElement[]} excludeContainers
+ * @param {HTMLElement} $tweet
+ */
+function scheduleMediaSectionRetry(sectionRoot, excludeContainers, $tweet) {
+  if (/** @type {any} */ (sectionRoot)._cpftVideoMountRetry) return
+  let mountRetry = /** @type {any} */ ({attempts: 0, timer: 0, observer: null})
+  let sectionAny = /** @type {any} */ (sectionRoot)
+  sectionAny._cpftVideoMountRetry = mountRetry
+
+  // The retry never judges mounting itself: it re-asks processMediaSection,
+  // which owns the expected/collected comparison. Counting players here as
+  // well would double count a wrapper and its inner <video>.
+  function attempt() {
+    mountRetry.timer = 0
+    if (!sectionRoot.isConnected || !enabled) return cancelMediaSectionRetry(sectionRoot)
+    if (++mountRetry.attempts > MEDIA_SECTION_RETRY_LIMIT) {
+      reportMediaLifecycleIncident(getTweetMetadata($tweet)?.tweetId || '', 'retry_exhausted', {
+        attempts: mountRetry.attempts - 1,
+      })
+      return cancelMediaSectionRetry(sectionRoot)
+    }
+    processMediaSection(sectionRoot, excludeContainers, $tweet)
+    // processMediaSection cancels the retry once the players are collected
+    if (sectionAny._cpftVideoMountRetry === mountRetry) {
+      mountRetry.timer = setTimeout(attempt, MEDIA_SECTION_RETRY_MS)
+    }
+  }
+
+  mountRetry.observer = new MutationObserver(() => {
+    if (sectionAny._cpftVideoMountRetry !== mountRetry) return
+    processMediaSection(sectionRoot, excludeContainers, $tweet)
+  })
+  mountRetry.observer.observe(sectionRoot, {childList: true, subtree: true})
+  mountRetry.timer = setTimeout(attempt, MEDIA_SECTION_RETRY_MS)
+}
+
+/**
+ * Stops waiting for delayed video players in a media section.
+ * @param {Element|null|undefined} sectionRoot
+ */
+function cancelMediaSectionRetry(sectionRoot) {
+  /** @type {any} */
+  let sectionAny = sectionRoot
+  let mountRetry = sectionAny?._cpftVideoMountRetry
+  if (!mountRetry) return
+  if (mountRetry.timer) clearTimeout(mountRetry.timer)
+  mountRetry.observer?.disconnect()
+  delete sectionAny._cpftVideoMountRetry
+}
+
+/**
  * Processes a single media section (outer tweet or quote tweet).
  * @param {HTMLElement} sectionRoot
  * @param {HTMLElement[]} excludeContainers
@@ -7424,34 +7605,10 @@ function processMediaSection(sectionRoot, excludeContainers, $tweet) {
   ).length
 
   if (expectedVideoCount > 0 && collectedVideoCount < expectedVideoCount) {
-    if (!/** @type {any} */ (sectionRoot)._cpftVideoMountObserver) {
-      let timeoutId = setTimeout(() => {
-        if (/** @type {any} */ (sectionRoot)._cpftVideoMountObserver) {
-          /** @type {any} */ (sectionRoot)._cpftVideoMountObserver.disconnect()
-          delete /** @type {any} */ (sectionRoot)._cpftVideoMountObserver
-          processMediaSection(sectionRoot, excludeContainers, $tweet)
-        }
-      }, 1200)
-
-      let observer = new MutationObserver(() => {
-        let vps = sectionRoot.querySelectorAll('[data-testid="videoPlayer"], video')
-        if (vps.length >= expectedVideoCount) {
-          clearTimeout(timeoutId)
-          observer.disconnect()
-          delete /** @type {any} */ (sectionRoot)._cpftVideoMountObserver
-          processMediaSection(sectionRoot, excludeContainers, $tweet)
-        }
-      })
-      observer.observe(sectionRoot, { childList: true, subtree: true })
-      const sRootAny = /** @type {any} */ (sectionRoot)
-      sRootAny._cpftVideoMountObserver = observer
-    }
+    scheduleMediaSectionRetry(sectionRoot, excludeContainers, $tweet)
     return
   }
-  if (/** @type {any} */ (sectionRoot)._cpftVideoMountObserver) {
-    /** @type {any} */ (sectionRoot)._cpftVideoMountObserver.disconnect()
-    delete /** @type {any} */ (sectionRoot)._cpftVideoMountObserver
-  }
+  cancelMediaSectionRetry(sectionRoot)
 
   if (mediaItems.length < 2) {
     let existingGrid = sectionRoot.querySelector('.cpft-fullview-container')
@@ -7483,6 +7640,12 @@ function processMediaSection(sectionRoot, excludeContainers, $tweet) {
  * @param {HTMLElement} $tweet
  */
 function processTweetMediaCarousel($tweet) {
+  if (!enabled) return
+  return runMediaProcessor('carousel', $tweet, () => processTweetMediaCarouselImpl($tweet))
+}
+
+/** @param {HTMLElement} $tweet */
+function processTweetMediaCarouselImpl($tweet) {
   if (!$tweet || !$tweet.isConnected) return
 
   if (isFullViewEnabled()) {
@@ -7515,6 +7678,139 @@ let lastWindowResizeTimestamp = 0
 
 /** @type {Map<string, any>} */
 const diagnosticTrackedVideos = new Map()
+
+/** Tooltip text for each media lifecycle incident recorded by this region. */
+const MEDIA_DIAGNOSTIC_INFO = {
+  restore_orphan: 'a reparented video could not be restored to its original position',
+  retry_exhausted: 'a media section stopped waiting for a video that never mounted',
+  processor_error: 'a media processor threw while handling a Tweet',
+  video_removed: 'a processed video element left the Tweet after being handled',
+}
+
+/**
+ * Describes where one Tweet's media currently is, using only that Tweet's own
+ * subtree. Kept cheap: a handful of queries and one computed-style read per
+ * element, and only when diagnostics are already on.
+ * @param {Element|null|undefined} $tweet
+ * @param {Element|null|undefined} [videoEl]
+ * @returns {Record<string, any>}
+ */
+function captureTweetMediaContext($tweet, videoEl) {
+  if (!$tweet) return {resolvable: false}
+  let $article = /** @type {HTMLElement|null} */ (
+    $tweet.matches?.('article') ? $tweet : $tweet.closest?.('article') || null
+  )
+  let $root = $article || $tweet
+  let $mediaContainers = Array.from(
+    $root.querySelectorAll('[data-testid="tweetPhoto"], [data-testid="videoPlayer"]'),
+  )
+  let $videos = Array.from($root.querySelectorAll('video'))
+  let $video = /** @type {HTMLVideoElement|null} */ (
+    videoEl?.isConnected ? videoEl : $videos[0] || null
+  )
+
+  let rootStyle = $article ? window.getComputedStyle($article) : null
+  let videoStyle = $video ? window.getComputedStyle($video) : null
+  let videoRect = $video?.getBoundingClientRect?.() || null
+  let $fullView = $root.querySelectorAll('.cpft-fullview-container')
+  let $reparented = $root.querySelectorAll('.cpft-reparented-video')
+  let $hiddenOriginal = $root.querySelectorAll('.cpft-original-media-hidden')
+
+  return {
+    resolvable: true,
+    tweetId: getTweetMetadata($root)?.tweetId || '',
+    mediaView: settings.mediaView,
+    // The Tweet itself: is it still in the document at all?
+    tweet: {
+      articleConnected: Boolean($article?.isConnected),
+      inDocument: Boolean($root?.isConnected && document.contains($root)),
+      clientHeight: $article?.clientHeight ?? null,
+    },
+    // A virtualized row can keep the article while hiding or collapsing it
+    row: {
+      display: rootStyle?.display || null,
+      visibility: rootStyle?.visibility || null,
+      opacity: rootStyle?.opacity || null,
+      ariaHidden: $article?.getAttribute('aria-hidden') || null,
+      collapsed: ($article?.offsetHeight ?? 0) < 2,
+    },
+    // Media containers still owned by this Tweet
+    container: {
+      mediaContainers: $mediaContainers.length,
+      missing: $mediaContainers.length === 0,
+      fullViewGrids: $fullView.length,
+      hiddenOriginals: $hiddenOriginal.length,
+    },
+    video: $video
+      ? {
+          detached: !$video.isConnected,
+          replaced: Boolean(videoEl && videoEl !== $video),
+          videoCount: $videos.length,
+          hasSource: Boolean($video.currentSrc || $video.src),
+          readyState: $video.readyState,
+          paused: $video.paused,
+          currentTime: Number(($video.currentTime || 0).toFixed(2)),
+          zeroSize: !videoRect || videoRect.width < 1 || videoRect.height < 1,
+          cssHidden: videoStyle?.display === 'none' || videoStyle?.visibility === 'hidden',
+          rect: videoRect
+            ? {width: Math.round(videoRect.width), height: Math.round(videoRect.height)}
+            : null,
+        }
+      : null,
+    // Full View reparenting state for this Tweet only
+    reparenting: {
+      reparentedVideos: $reparented.length,
+      insideFullViewGrid: Boolean($video?.closest('.cpft-fullview-container')),
+    },
+  }
+}
+
+/**
+ * Records a media lifecycle incident against the Tweet it belongs to. Used by
+ * the shared media code, which has no tracking entry of its own. Incidents are
+ * deduplicated per Tweet and type, capped, and reported through the existing
+ * `cpftVideoDiagnosticIncident` channel, so they arrive with the same geometry
+ * snapshot and export path as the tracked-video anomalies.
+ * @param {string} tweetId
+ * @param {string} eventType
+ * @param {Record<string, any>} [details]
+ */
+function reportMediaLifecycleIncident(tweetId, eventType, details = {}, $scope = null) {
+  if (!settings.videoLayoutDiagnostics || !tweetId) return
+  let info = MEDIA_DIAGNOSTIC_INFO[eventType] || eventType
+  /** @type {any} */
+  let tracked = diagnosticTrackedVideos.get(tweetId)
+  // A lifecycle incident is scoped to one Tweet and its own media container.
+  // A document-wide count would say nothing about this Tweet's media.
+  let $tweetEl = $scope || tracked?.$tweet || null
+  if (!tracked) {
+    if (diagnosticTrackedVideos.size >= MAX_DIAGNOSTIC_TRACKED_VIDEOS) {
+      let oldestKey = diagnosticTrackedVideos.keys().next().value
+      if (oldestKey) diagnosticTrackedVideos.delete(oldestKey)
+    }
+    tracked = {
+      tweetId,
+      $tweet: null,
+      $card: null,
+      $video: null,
+      arDetermined: null,
+      events: [],
+      lastCardWidth: 0,
+      lastCardHeight: 0,
+      reportedAnomalies: new Set(),
+      metadataObserved: true,
+    }
+    diagnosticTrackedVideos.set(tweetId, tracked)
+  }
+  tracked.$tweet = tracked.$tweet || $tweetEl
+  recordVideoDiagnosticEvent(tweetId, eventType)
+  reportVideoAnomaly(tracked, eventType, {
+    ...details,
+    info,
+    mediaView: settings.mediaView,
+    tweetContext: captureTweetMediaContext($tweetEl, tracked.$video),
+  })
+}
 
 function onDiagWindowResize() {
   lastWindowResizeTimestamp = Date.now()
@@ -7687,6 +7983,8 @@ function captureVideoLayoutSnapshot(tracked, eventType, anomalyInfo = null) {
     cpftClasses,
     viewport,
     configSummary,
+    // Whether this Tweet's media is still present, hidden, detached or replaced
+    tweetContext: captureTweetMediaContext($tweet, videoEl),
     anomalyInfo: anomalyInfo || null,
   }
 }
@@ -16837,6 +17135,22 @@ async function main({processImmediately = false} = {}) {
   })
 }
 
+/**
+ * Releases every media observer and pending retry when the extension is turned
+ * off or a page is reset. Observers left behind would keep reading Tweets that
+ * are no longer handled by this extension.
+ */
+function teardownMediaObservers() {
+  let $tweets = document.querySelectorAll('article, [data-cpft-single-video-owner]')
+  for (let $tweet of $tweets) {
+    releaseSingleVideoObserver($tweet)
+    teardownSingleVideoSizing($tweet, {keepObserver: false})
+  }
+  for (let $root of document.querySelectorAll('article, .cpft-carousel-container')) {
+    cancelMediaSectionRetry($root)
+  }
+}
+
 function onDisabled() {
   // These functions have teardowns when disabled
   configureCss()
@@ -16858,6 +17172,7 @@ function onDisabled() {
   document.querySelectorAll('.cpft-nav-label-container, .cpft-tweet-label, .cpft-account-label-container').forEach(el => el.remove())
   document.querySelectorAll('[data-cpft-menu-item]').forEach(el => el.remove())
   teardownAutoExpandCaptions()
+  teardownMediaObservers()
 }
 
 /**
@@ -16933,7 +17248,7 @@ function onSettingsChanged(changedSettings = new Set()) {
       teardownVideoDiagnostics()
     } else {
       document.querySelectorAll('article[data-testid="tweet"]').forEach(($tw) => {
-        processSingleVideoMedia($tw)
+        processSingleVideoMedia(/** @type {HTMLElement} */ ($tw))
       })
     }
   }
@@ -21067,6 +21382,22 @@ function onDebugChanged() {
   observeOverlays.refresh()
 }
 
+/**
+ * Releases every media observer and pending retry when the extension is turned
+ * off or a page is reset. Observers left behind would keep reading Tweets that
+ * are no longer handled by this extension.
+ */
+function teardownMediaObservers() {
+  let $tweets = document.querySelectorAll('article, [data-cpft-single-video-owner]')
+  for (let $tweet of $tweets) {
+    releaseSingleVideoObserver($tweet)
+    teardownSingleVideoSizing($tweet, {keepObserver: false})
+  }
+  for (let $root of document.querySelectorAll('article, .cpft-carousel-container')) {
+    cancelMediaSectionRetry($root)
+  }
+}
+
 function onDisabled() {
   document.querySelectorAll('.cpft_download_action, .cpft_quote_download_action').forEach(el => el.remove())
   document.querySelectorAll('.cpft_universal_search_action').forEach(el => el.remove())
@@ -21089,6 +21420,7 @@ function onDisabled() {
   configureBlueChecks()
   configureCustomCss()
   resetPage()
+  teardownMediaObservers()
 }
 
 /** @param {Set<import("./types").UserSettingsKey>} changedSettings */

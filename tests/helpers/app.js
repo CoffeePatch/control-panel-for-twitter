@@ -136,6 +136,41 @@ export function buildArticle(tweet) {
 }
 
 /**
+ * Builds a Tweet whose media is a video player, as X renders it: the status
+ * permalink that identifies the Tweet, plus a player wrapper.
+ * @param {{id: string, video?: boolean, author?: string}} spec
+ */
+export function buildVideoArticle(spec) {
+  const $article = createTree([
+    'article',
+    {},
+    [
+      ['div', { 'data-testid': 'tweetText', text: `Tweet ${spec.id}` }],
+      ['a', { href: `/${spec.author || 'alice'}/status/${spec.id}` }, [['time', { text: '1h' }]]],
+    ],
+  ])
+  if (spec.video !== false) {
+    $article.appendChild(
+      createTree([
+        'div',
+        { 'data-testid': 'tweetPhoto' },
+        [
+          [
+            'div',
+            { 'data-testid': 'videoPlayer' },
+            [['video', { src: `https://video.twimg.com/${spec.id}.mp4` }]],
+          ],
+        ],
+      ]),
+    )
+  }
+  $article.appendChild(
+    createTree(['div', { role: 'group' }, [['div', { 'data-engagement-action': 'like' }]]]),
+  )
+  return $article
+}
+
+/**
  * Builds a Tweet whose body embeds a quote card, as both DOM dialects render it.
  * The quote card holds its own author name row and, optionally, its own media.
  * @param {{id: string, media?: boolean, quote: {id: string, media?: boolean}}} spec

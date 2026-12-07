@@ -136,10 +136,58 @@ export function buildArticle(tweet) {
 }
 
 /**
+ * Builds a Tweet whose body embeds a quote card, as both DOM dialects render it.
+ * The quote card holds its own author name row and, optionally, its own media.
+ * @param {{id: string, media?: boolean, quote: {id: string, media?: boolean}}} spec
+ */
+export function buildQuoteArticle(spec) {
+  const $article = createTree([
+    'article',
+    {},
+    [
+      ['div', { 'data-testid': 'tweetText', text: `Tweet ${spec.id}` }],
+      ['div', { 'data-testid': 'User-Name' }, [['span', { text: `@author${spec.id}` }]]],
+    ],
+  ])
+  if (spec.media !== false) {
+    $article.appendChild(
+      createTree([
+        'div',
+        { 'data-testid': 'tweetPhoto' },
+        [['img', { src: `https://pbs.twimg.com/media/${spec.id}.jpg` }]],
+      ]),
+    )
+  }
+  // X renders a quote as an embedded frame carrying the quoted author row
+  const $quoteBody = createTree([
+    'div',
+    { 'data-slot': 'embedded-tweet-frame' },
+    [
+      ['div', { 'data-testid': 'User-Name' }, [['span', { text: `@author${spec.quote.id}` }]]],
+      ['div', { 'data-testid': 'tweetText', text: `Quoted ${spec.quote.id}` }],
+    ],
+  ])
+  if (spec.quote.media !== false) {
+    $quoteBody.appendChild(
+      createTree([
+        'div',
+        { 'data-testid': 'tweetPhoto' },
+        [['img', { src: `https://pbs.twimg.com/media/${spec.quote.id}.jpg` }]],
+      ]),
+    )
+  }
+  $article.appendChild(createTree(['div', {}, [$quoteBody]]))
+  $article.appendChild(
+    createTree(['div', { role: 'group' }, [['div', { 'data-engagement-action': 'like' }]]]),
+  )
+  return $article
+}
+
+/**
  * Mounts an xweb Home timeline with the given Tweets.
  * Each Tweet wrapper mirrors X's `data-href` root and its engagement actions.
  * @param {any} document
- * @param {{author: string, id: string, media?: boolean, actions?: boolean, socialIcon?: string}[]} tweets
+ * @param {{author: string, id: string, media?: boolean, actions?: boolean, socialIcon?: string, article?: any}[]} tweets
  */
 export function mountTimeline(document, tweets) {
   const title = createTree(['title', { text: 'Home / X' }])
@@ -165,14 +213,20 @@ export function mountTimeline(document, tweets) {
 }
 
 /**
- * @param {{author: string, id: string, media?: boolean, actions?: boolean, socialIcon?: string}} tweet
+ * @param {{author: string, id: string, media?: boolean, actions?: boolean, socialIcon?: string, article?: any}} tweet
  * @param {number} index
  */
 function buildRow(tweet, index) {
   return createTree([
     'li',
     { 'data-index': String(index) },
-    [['div', { 'data-href': `/${tweet.author}/status/${tweet.id}` }, [buildArticle(tweet)]]],
+    [
+      [
+        'div',
+        { 'data-href': `/${tweet.author}/status/${tweet.id}` },
+        [tweet.article || buildArticle(tweet)],
+      ],
+    ],
   ])
 }
 

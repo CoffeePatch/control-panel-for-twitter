@@ -4,6 +4,7 @@ import {
   appendRow,
   bootApp,
   buildArticle,
+  buildQuoteArticle,
   click,
   flush,
   mountTimeline,
@@ -361,5 +362,93 @@ describe('Page script: media response extraction gating', () => {
     await flush(4)
 
     expect(app.cloneCalls.length).toBe(1)
+  })
+})
+
+describe('Page script: quote Tweet download controls', () => {
+  /**
+   * Mounts a quote Tweet and returns its two candidate controls.
+   * @param {{media?: boolean, quote: {media?: boolean}}} spec
+   */
+  async function mountQuote(app, spec) {
+    const article = buildQuoteArticle({
+      id: '1001',
+      media: spec.media,
+      quote: { id: '2002', media: spec.quote.media },
+    })
+    const timeline = mountTimeline(app.document, [{ author: 'alice', id: '1001', article }])
+    await flush(10)
+    const $tweet = timeline.tweets[0]
+    return {
+      $tweet,
+      $actionBar: $tweet.querySelector(`${DOWNLOAD_BUTTON} button`),
+      $quoteCard: $tweet.querySelector('.cpft_quote_download_action button'),
+    }
+  }
+
+  test('omits the quote control when the parent has no media of its own', async () => {
+    const app = await bootApp({ settings: { downloadMedia: true } })
+    const { $actionBar, $quoteCard } = await mountQuote(app, {
+      media: false,
+      quote: { media: true },
+    })
+
+    // The primary button already reaches the quoted media, so it is the only control
+    expect($actionBar).not.toBeNull()
+    expect($quoteCard).toBeNull()
+  })
+
+  test('the primary control downloads the quoted media in that case', async () => {
+    const app = await bootApp({ settings: { downloadMedia: true } })
+    const { $actionBar } = await mountQuote(app, { media: false, quote: { media: true } })
+
+    click($actionBar)
+    await flush(10)
+
+    expect(app.sentMessages.map((message) => message.url)).toEqual([
+      'https://pbs.twimg.com/media/2002.jpg?format=jpg&name=orig',
+    ])
+  })
+
+  test('keeps both controls when the parent has distinct media', async () => {
+    const app = await bootApp({ settings: { downloadMedia: true } })
+    const { $actionBar, $quoteCard, $tweet } = await mountQuote(app, {
+      media: true,
+      quote: { media: true },
+    })
+
+    // Distinct media must stay reachable from both places
+    expect($actionBar).not.toBeNull()
+    expect($quoteCard).not.toBeNull()
+
+    click($actionBar)
+    await flush(10)
+    const parentMedia = app.sentMessages.map((message) => message.url)
+    expect(parentMedia).toContain('https://pbs.twimg.com/media/1001.jpg?format=jpg&name=orig')
+
+    app.sentMessages.length = 0
+    click($tweet.querySelector('.cpft_quote_download_action button'))
+    await flush(10)
+    expect(app.sentMessages.map((message) => message.url)).toEqual([
+      'https://pbs.twimg.com/media/2002.jpg?format=jpg&name=orig',
+    ])
+  })
+
+  test('adds no controls when neither Tweet has media', async () => {
+    const app = await bootApp({ settings: { downloadMedia: true } })
+    const { $actionBar, $quoteCard } = await mountQuote(app, {
+      media: false,
+      quote: { media: false },
+    })
+
+    expect($actionBar).toBeNull()
+    expect($quoteCard).toBeNull()
+  })
+
+  test('adds no quote control when the download setting is off', async () => {
+    const app = await bootApp({ settings: { downloadMedia: false } })
+    const { $quoteCard } = await mountQuote(app, { media: true, quote: { media: true } })
+
+    expect($quoteCard).toBeNull()
   })
 })

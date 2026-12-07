@@ -5286,6 +5286,36 @@ function applyDownloadOutcome($btn, defaultTitle, submitted, accepted) {
   }
 }
 
+/** Selector for media rendered inside one Tweet or quote card. */
+const MEDIA_CONTENT_SELECTOR =
+  '[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], video, ' +
+  'img[src*="pbs.twimg.com/media/"], img[src*="twimg.com/media/"], [data-testid="tweetMedia"], ' +
+  'a[href*="/photo/"], a[href*="/video/"]'
+
+/**
+ * Whether a Tweet or quote card renders media of its own.
+ * @param {Element|null|undefined} $tweet
+ * @returns {boolean}
+ */
+function hasOwnMedia($tweet) {
+  return Boolean($tweet?.querySelector?.(MEDIA_CONTENT_SELECTOR))
+}
+
+/**
+ * Whether a Tweet renders media outside a given quote card. Media inside the
+ * quote is reachable from the parent's own button through the quoted-Tweet
+ * fallback, so it does not make the two controls distinct.
+ * @param {Element|null|undefined} $tweet
+ * @param {Element} $quoteCard
+ * @returns {boolean}
+ */
+function hasMediaOutside($tweet, $quoteCard) {
+  for (let $media of $tweet?.querySelectorAll?.(MEDIA_CONTENT_SELECTOR) || []) {
+    if (!$quoteCard.contains($media)) return true
+  }
+  return false
+}
+
 function addDownloadButton($tweetOrContainer) {
   if (!enabled || !settings?.downloadMedia) return
   if (!$tweetOrContainer) return
@@ -5301,15 +5331,7 @@ function addDownloadButton($tweetOrContainer) {
     URL_TWEET_BASE_RE.test(location.pathname) || location.pathname.match(URL_TWEET_BASE_RE),
   )
 
-  let hasMedia =
-    isModal ||
-    Boolean(
-      $tweetOrContainer.querySelector?.(
-        '[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], video, ' +
-          'img[src*="pbs.twimg.com/media/"], img[src*="twimg.com/media/"], [data-testid="tweetMedia"], ' +
-          'a[href*="/photo/"], a[href*="/video/"]',
-      ),
-    )
+  let hasMedia = isModal || hasOwnMedia($tweetOrContainer)
   if (!hasMedia && !isIndividualPage) return
 
   // xweb marks actions with data-engagement-action, rweb with data-testid
@@ -5403,21 +5425,27 @@ function addDownloadButton($tweetOrContainer) {
   for (let $qc of quoteCards) {
     let qMeta = getTweetMetadata($qc)
     let hasQuoteMedia = Boolean(
-      $qc.querySelector?.(
-        'video, [data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], img[src*="pbs.twimg.com/media/"]',
-      ) ||
+      hasOwnMedia($qc) ||
         (qMeta?.tweetId &&
           (tweetRecordMap.get(qMeta.tweetId)?.media || tweetMediaCache.get(qMeta.tweetId))),
     )
     if (hasQuoteMedia) {
-      addQuoteDownloadButton($qc)
+      addQuoteDownloadButton($qc, $tweetOrContainer)
     }
   }
 }
 
-function addQuoteDownloadButton($quoteCard) {
+/**
+ * Adds the download control shown on a quoted Tweet card.
+ * @param {Element} $quoteCard
+ * @param {Element} [$owner] the Tweet whose action bar hosts the primary button
+ */
+function addQuoteDownloadButton($quoteCard, $owner) {
   if (!enabled || !settings?.downloadMedia || !$quoteCard) return
   if ($quoteCard.querySelector?.('.cpft_quote_download_action')) return
+  // The primary action-bar button falls back to the quoted Tweet's media when
+  // the parent has none, so this control would submit the exact same download.
+  if ($owner && !hasMediaOutside($owner, $quoteCard)) return
 
   let $quoteAction = document.createElement('div')
   $quoteAction.className = 'cpft_quote_download_action'

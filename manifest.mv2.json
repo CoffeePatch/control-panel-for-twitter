@@ -13,7 +13,17 @@
     "96": "icons/icon96.png",
     "128": "icons/icon128.png"
   },
-  "permissions": ["alarms", "storage", "downloads", "https://pro.soitis.dev/*"],
+  "permissions": [
+    "alarms",
+    "storage",
+    "downloads",
+    "contextMenus",
+    "activeTab",
+    "https://pro.soitis.dev/*",
+    "https://lens.google.com/*",
+    "https://www.google.com/*",
+    "https://yandex.com/*"
+  ],
   "background": {
     "scripts": ["background.js"],
     "persistent": false,

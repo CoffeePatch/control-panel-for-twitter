@@ -13,7 +13,7 @@ const DEFAULT_SETTINGS = {
   addAddMutedWordMenuItem: true,
   addFocusedTweetAccountLocation: false,
   bypassAgeVerification: true,
-  bypassMediaContextMenu: true,
+  bypassMediaContextMenu: false,
   cleanTweetLinks: true,
   darkModeTheme: 'lightsOut',
   defaultFollowingToRecent: true,
@@ -4240,6 +4240,7 @@ function bypassMediaContextMenu() {
     if (!$trigger) return
     let video = $trigger === $rwebPlayer || $trigger.matches('[data-slot="xds-context-menu-trigger"]') &&
       ($trigger.querySelector('video') || $trigger.parentElement?.querySelector(':scope > video'))
+    if (video && settings.openSelectedLinksInNewTab) return
     if (!video && ($target.closest('button, [data-press-control], [data-testid="videoPlayer"], [data-testid="videoComponent"]') ||
         $trigger.querySelector('video') ||
         !$trigger.querySelector('img[src^="https://pbs.twimg.com/media/"]'))) return
@@ -5191,8 +5192,7 @@ function addDownloadButton($tweetOrContainer) {
     : $tweetOrContainer.querySelector?.(
         '[role="group"]:has([data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="like"], [data-testid="unlike"], [data-testid="bookmark"], [aria-label*="Like" i], [aria-label*="Reply" i], [aria-label*="Share" i])',
       ) ||
-      $tweetOrContainer.querySelector?.('div:has(> [role="group"][id^="id__"]) [role="group"]') ||
-      $tweetOrContainer.querySelector?.('[role="group"]')
+      (isModal ? $tweetOrContainer.querySelector?.('[role="group"]') : null)
   if (!$actionBar) return
   if ($actionBar.querySelector('.cpft_download_action')) return
 
@@ -5301,12 +5301,6 @@ function addDownloadButton($tweetOrContainer) {
 
   // Also check for embedded quote cards to add a quote download button
   let quoteCards = getNestedQuoteContainers($tweetOrContainer)
-  if (quoteCards.length === 0) {
-    let singleQuote = $tweetOrContainer.querySelector?.(
-      "div[id^='id__'][aria-labelledby^='id__'], div[data-testid='quoteTweet'], div[role='link']:has(time)",
-    )
-    if (singleQuote) quoteCards = [singleQuote]
-  }
   for (let $qc of quoteCards) {
     let qMeta = getTweetMetadata($qc)
     let hasQuoteMedia = Boolean(
@@ -5915,7 +5909,10 @@ function processTweetTranslation($tweet) {
   const tweetId = metadata?.tweetId
   if (!tweetId) return
 
-  let $moreBtn = $tweet.querySelector('[data-testid="caret"]')
+  let $moreBtn =
+    Array.from($tweet.querySelectorAll('[data-testid="caret"]')).find(
+      ($el) => !quoteContainers.some(($qc) => $qc.contains($el)),
+    ) || null
   if (!$moreBtn) {
     const candidates = Array.from(
       $tweet.querySelectorAll('button[aria-haspopup="menu"], button[aria-label*="More" i]'),
@@ -5923,9 +5920,14 @@ function processTweetTranslation($tweet) {
     $moreBtn =
       candidates.find(
         ($b) =>
+          !quoteContainers.some(($qc) => $qc.contains($b)) &&
           !$b.closest('[role="group"]') &&
           !$b.closest(
             '[data-testid="reply"], [data-testid="retweet"], [data-testid="like"], [data-testid="bookmark"]',
+          ) &&
+          Boolean($b.closest('div:has([data-testid="User-Name"])')) &&
+          !/sort|relevant|recent|likes/i.test(
+            `${$b.getAttribute('aria-label') || ''} ${$b.textContent || ''}`,
           ),
       ) || null
   }
@@ -6030,7 +6032,6 @@ function processTweetTranslation($tweet) {
 const SINGLE_VIDEO_STYLE_PROPS = [
   '--cpft-video-ar',
   'max-width',
-  'width',
   'margin-left',
   'margin-right',
   'align-self',
@@ -6071,7 +6072,7 @@ function cleanupSingleVideoElement(el) {
   delete el.dataset?.cpftSingleVideoOwner
 }
 
-function teardownSingleVideoSizing(root) {
+function teardownSingleVideoSizing(root, { keepObserver = false } = {}) {
   if (!root) return
 
   let targets = root.querySelectorAll?.('.cpft-single-video-card, [data-cpft-single-video-owner]') || []
@@ -6090,11 +6091,13 @@ function teardownSingleVideoSizing(root) {
     delete root.dataset.cpftSingleVideoProcessed
   }
 
-  if (/** @type {any} */ (root)._cpftVideoObserver) {
-    /** @type {any} */ (root)._cpftVideoObserver.disconnect()
-    delete /** @type {any} */ (root)._cpftVideoObserver
+  if (!keepObserver) {
+    if (/** @type {any} */ (root)._cpftVideoObserver) {
+      /** @type {any} */ (root)._cpftVideoObserver.disconnect()
+      delete /** @type {any} */ (root)._cpftVideoObserver
+    }
+    delete root.dataset?.cpftVideoObserved
   }
-  delete root.dataset?.cpftVideoObserved
 
   if (settings.videoLayoutDiagnostics) {
     let metadata = getTweetMetadata(root)
@@ -6115,7 +6118,7 @@ function processSingleVideoSection(sectionRoot, excludeContainers = []) {
   )
 
   if (videoCandidates.length === 0) {
-    teardownSingleVideoSizing(sectionRoot)
+    teardownSingleVideoSizing(sectionRoot, { keepObserver: true })
     return
   }
 
@@ -6128,7 +6131,7 @@ function processSingleVideoSection(sectionRoot, excludeContainers = []) {
   }
 
   if (videos.length !== 1) {
-    teardownSingleVideoSizing(sectionRoot)
+    teardownSingleVideoSizing(sectionRoot, { keepObserver: true })
     return
   }
 
@@ -6136,7 +6139,7 @@ function processSingleVideoSection(sectionRoot, excludeContainers = []) {
     (a) => !excludeContainers.some((c) => c.contains(a)),
   )
   if (photoLinks.length > 1) {
-    teardownSingleVideoSizing(sectionRoot)
+    teardownSingleVideoSizing(sectionRoot, { keepObserver: true })
     return
   }
 
@@ -6159,7 +6162,7 @@ function processSingleVideoSection(sectionRoot, excludeContainers = []) {
   }
 
   if (arValue <= 0 || arValue >= 0.95) {
-    teardownSingleVideoSizing(sectionRoot)
+    teardownSingleVideoSizing(sectionRoot, { keepObserver: true })
     return
   }
 
@@ -10027,8 +10030,168 @@ function isEquivalentOpenVideoMenuItem(el) {
   return false
 }
 
+let lastContextMenuMedia = null
+
+/**
+ * Captures the current rendered frame of an HTMLVideoElement onto an offscreen canvas.
+ * @param {HTMLVideoElement | null} $video
+ */
+function captureVideoFrame($video) {
+  if (!$video || !$video.videoWidth || !$video.videoHeight) {
+    return { ok: false, reason: 'no-dimensions' }
+  }
+  try {
+    let canvas = document.createElement('canvas')
+    canvas.width = $video.videoWidth
+    canvas.height = $video.videoHeight
+    let ctx = canvas.getContext('2d')
+    if (!ctx) return { ok: false, reason: 'no-2d-context' }
+    ctx.drawImage($video, 0, 0, canvas.width, canvas.height)
+    let useJpeg = canvas.width * canvas.height > 1920 * 1080
+    let mime = useJpeg ? 'image/jpeg' : 'image/png'
+    let dataUrl = useJpeg ? canvas.toDataURL('image/jpeg', 0.92) : canvas.toDataURL('image/png')
+    if (!dataUrl || dataUrl === 'data:,') {
+      return { ok: false, reason: 'empty-canvas' }
+    }
+    return { ok: true, method: 'canvas', dataUrl, mime, width: canvas.width, height: canvas.height }
+  } catch (err) {
+    return { ok: false, reason: err?.name || 'security-error' }
+  }
+}
+
+/**
+ * Extracts the exact right-clicked post image URL, avoiding unrelated avatars or icons.
+ * @param {HTMLElement | null} target
+ * @param {number} clientX
+ * @param {number} clientY
+ */
+function extractContextMenuImageUrl(target, clientX, clientY) {
+  let elements = document.elementsFromPoint(clientX, clientY)
+  for (let el of elements) {
+    if (el instanceof HTMLImageElement && el.src) {
+      if (el.closest('[data-testid="Tweet-User-Avatar"]') && el.src.includes('/profile_images/')) continue
+      if (el.src.includes('/emoji/') || el.src.startsWith('data:')) continue
+      return toHighResMediaUrl(el.src)
+    }
+  }
+  let photoBox = target?.closest?.('[data-testid="tweetPhoto"], .cpft-fullview-item, [aria-modal="true"]')
+  if (photoBox) {
+    let img = /** @type {HTMLImageElement | null} */ (
+      photoBox.querySelector('img[src*="pbs.twimg.com/media/"]') || photoBox.querySelector('img[src]')
+    )
+    if (img?.src && !img.src.includes('/emoji/')) {
+      return toHighResMediaUrl(img.src)
+    }
+  }
+  if (target instanceof HTMLImageElement && target.src && !target.src.includes('/emoji/')) {
+    return toHighResMediaUrl(target.src)
+  }
+  return null
+}
+
+document.addEventListener('cpftRequestContextMedia', () => {
+  let payload = null
+  if (lastContextMenuMedia) {
+    payload = {
+      type: lastContextMenuMedia.type,
+      imageUrl: lastContextMenuMedia.imageUrl || null,
+      frameResult: lastContextMenuMedia.frameResult || null,
+      rect: lastContextMenuMedia.rect || null,
+      dpr: lastContextMenuMedia.dpr || 1,
+      timestamp: lastContextMenuMedia.timestamp || 0,
+    }
+  }
+  document.dispatchEvent(new CustomEvent('cpftResponseContextMedia', { detail: payload }))
+})
+
+function dismissTwitterContextMenu($item, menuContainer) {
+  let mask = /** @type {HTMLElement} */ (document.querySelector('#layers [data-testid="mask"]'))
+  if (mask) {
+    mask.click()
+  } else {
+    let menu = $item?.closest?.('[role="menu"]') || menuContainer
+    menu?.remove?.()
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  }
+}
+
+function createClonedVideoMenuItem($copyItem, menuContainer, itemKey, labelText, svgInnerHtml, onClick) {
+  let $item = /** @type {HTMLElement} */ ($copyItem.cloneNode(true))
+  $item.setAttribute('data-cpft-menu-item', itemKey)
+
+  let found = false
+  let textNodes = Array.from($item.querySelectorAll('span, div'))
+  for (let node of textNodes) {
+    if (node.children.length === 0 && isExactCopyVideoText(node.textContent)) {
+      node.textContent = labelText
+      found = true
+      break
+    }
+  }
+  if (!found) {
+    let s = $item.querySelector('span')
+    if (s) s.textContent = labelText
+    else $item.textContent = labelText
+  }
+
+  let $svg = $item.querySelector('svg')
+  if ($svg) {
+    $svg.innerHTML = svgInnerHtml
+  }
+
+  $item.addEventListener('mouseenter', () => {
+    $item.style.backgroundColor = 'rgba(255, 255, 255, 0.1)'
+  })
+  $item.addEventListener('mouseleave', () => {
+    $item.style.backgroundColor = ''
+  })
+
+  $item.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    e.stopImmediatePropagation()
+    onClick()
+    dismissTwitterContextMenu($item, menuContainer)
+  })
+
+  return $item
+}
+
+function dispatchVideoFrameSearch(provider) {
+  let media = lastContextMenuMedia
+  let $video =
+    media?.video instanceof HTMLVideoElement
+      ? media.video
+      : lastContextMenuVideoTarget instanceof HTMLVideoElement
+        ? lastContextMenuVideoTarget
+        : lastContextMenuVideoTarget?.querySelector?.('video') || null
+
+  let frameResult = media?.frameResult
+  if (!frameResult?.ok && $video) {
+    frameResult = captureVideoFrame($video)
+  }
+  let rect = media?.rect
+  if (!rect && $video) {
+    let r = $video.getBoundingClientRect()
+    rect = { left: r.left, top: r.top, width: r.width, height: r.height }
+  }
+  let dpr = media?.dpr || window.devicePixelRatio || 1
+
+  document.dispatchEvent(
+    new CustomEvent('cpftReverseSearch', {
+      detail: {
+        provider,
+        targetType: 'video',
+        frameResult: frameResult || { ok: false, reason: 'no-video' },
+        rect,
+        dpr,
+      },
+    }),
+  )
+}
+
 function tryInjectVideoContextMenu(root = document) {
-  if (!enabled || !settings.openSelectedLinksInNewTab) return false
+  if (!enabled) return false
 
   let $copyItem = findCopyVideoItem(root)
   if (!$copyItem) return false
@@ -10041,92 +10204,85 @@ function tryInjectVideoContextMenu(root = document) {
 
   let existingItems = Array.from(
     menuContainer.querySelectorAll(
-      '[role="menuitem"], [role="button"], [data-cpft-menu-item="open-video-in-new-tab"]',
+      '[role="menuitem"], [role="button"], [data-cpft-menu-item]',
     ),
   )
   if (!existingItems.includes($copyItem)) {
     existingItems.push($copyItem)
   }
 
-  let cpftItems = []
+  let openVideoItems = []
   let nativeEquivalentItem = null
+  let existingKeys = new Set()
 
   for (let item of existingItems) {
-    if (item.getAttribute?.('data-cpft-menu-item') === 'open-video-in-new-tab') {
-      cpftItems.push(item)
+    let key = item.getAttribute?.('data-cpft-menu-item')
+    if (key) {
+      existingKeys.add(key)
+      if (key === 'open-video-in-new-tab') {
+        openVideoItems.push(item)
+      }
     } else if (item !== $copyItem && isEquivalentOpenVideoMenuItem(item)) {
       nativeEquivalentItem = item
     }
   }
 
-  if (nativeEquivalentItem) {
-    for (let cpftEl of cpftItems) {
-      cpftEl.remove()
-    }
-    return true
-  }
+  let anchorEl = $copyItem
 
-  if (cpftItems.length > 0) {
-    for (let i = 1; i < cpftItems.length; i++) {
-      cpftItems[i].remove()
-    }
-    return true
-  }
-
-  let $openItem = /** @type {HTMLElement} */ ($copyItem.cloneNode(true))
-  $openItem.setAttribute('data-cpft-menu-item', 'open-video-in-new-tab')
-
-  let labelText = getString('OPEN_VIDEO_IN_NEW_TAB') || 'Open video in new tab'
-
-  let found = false
-  let textNodes = Array.from($openItem.querySelectorAll('span, div'))
-  for (let node of textNodes) {
-    if (node.children.length === 0 && isExactCopyVideoText(node.textContent)) {
-      node.textContent = labelText
-      found = true
-      break
-    }
-  }
-  if (!found) {
-    let s = $openItem.querySelector('span')
-    if (s) s.textContent = labelText
-    else $openItem.textContent = labelText
-  }
-
-  let $svg = $openItem.querySelector('svg')
-  if ($svg) {
-    $svg.innerHTML =
-      '<g><path d="M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"></path></g>'
-  }
-
-  $openItem.addEventListener('mouseenter', () => {
-    $openItem.style.backgroundColor = 'rgba(255, 255, 255, 0.1)'
-  })
-  $openItem.addEventListener('mouseleave', () => {
-    $openItem.style.backgroundColor = ''
-  })
-
-  $openItem.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    e.stopImmediatePropagation()
-
-    let videoUrl = resolveVideoUrl(lastContextMenuVideoTarget, $copyItem)
-    if (videoUrl) {
-      openInNewTab(videoUrl, false)
-    }
-
-    let mask = /** @type {HTMLElement} */ (document.querySelector('#layers [data-testid="mask"]'))
-    if (mask) {
-      mask.click()
+  if (settings.openSelectedLinksInNewTab) {
+    if (nativeEquivalentItem) {
+      for (let cpftEl of openVideoItems) {
+        cpftEl.remove()
+      }
+    } else if (openVideoItems.length > 0) {
+      for (let i = 1; i < openVideoItems.length; i++) {
+        openVideoItems[i].remove()
+      }
+      anchorEl = openVideoItems[0]
     } else {
-      let menu = $openItem.closest('[role="menu"]') || menuContainer
-      menu?.remove?.()
-      document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      let $openItem = createClonedVideoMenuItem(
+        $copyItem,
+        menuContainer,
+        'open-video-in-new-tab',
+        getString('OPEN_VIDEO_IN_NEW_TAB') || 'Open video in new tab',
+        '<g><path d="M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"></path></g>',
+        () => {
+          let videoUrl = resolveVideoUrl(lastContextMenuVideoTarget, $copyItem)
+          if (videoUrl) openInNewTab(videoUrl, false)
+        },
+      )
+      anchorEl.after($openItem)
+      anchorEl = $openItem
     }
-  })
+  }
 
-  $copyItem.after($openItem)
+  const searchIconSvg =
+    '<g><path d="M10.25 3.75c-3.59 0-6.5 2.91-6.5 6.5s2.91 6.5 6.5 6.5c1.795 0 3.419-.726 4.596-1.904 1.178-1.177 1.904-2.801 1.904-4.596 0-3.59-2.91-6.5-6.5-6.5zm-8.5 6.5c0-4.694 3.806-8.5 8.5-8.5s8.5 3.806 8.5 8.5c0 1.986-.682 3.815-1.824 5.262l4.781 4.781-1.414 1.414-4.781-4.781c-1.447 1.142-3.276 1.824-5.262 1.824-4.694 0-8.5-3.806-8.5-8.5z"></path></g>'
+
+  const searchSpecs = [
+    { key: 'search-frame-lens', label: 'Search video frame with Google Lens', provider: 'lens' },
+    { key: 'search-frame-yandex', label: 'Search video frame with Yandex Images', provider: 'yandex' },
+    { key: 'search-frame-both', label: 'Search video frame with both', provider: 'both' },
+  ]
+
+  for (let spec of searchSpecs) {
+    if (!existingKeys.has(spec.key)) {
+      let $searchItem = createClonedVideoMenuItem(
+        $copyItem,
+        menuContainer,
+        spec.key,
+        spec.label,
+        searchIconSvg,
+        () => dispatchVideoFrameSearch(spec.provider),
+      )
+      anchorEl.after($searchItem)
+      anchorEl = $searchItem
+    } else {
+      let existing = menuContainer.querySelector(`[data-cpft-menu-item="${spec.key}"]`)
+      if (existing) anchorEl = existing
+    }
+  }
+
   return true
 }
 
@@ -10193,7 +10349,7 @@ function setupOpenSelectedLinksInNewTab() {
   document.addEventListener(
     'contextmenu',
     (event) => {
-      if (!enabled || !settings.openSelectedLinksInNewTab) return
+      if (!enabled) return
 
       let target = /** @type {HTMLElement} */ (event.target)
       lastContextMenuCoords = { x: event.clientX, y: event.clientY }
@@ -10206,21 +10362,45 @@ function setupOpenSelectedLinksInNewTab() {
           foundVideo = el
           break
         }
-        let vid = el.querySelector?.('video')
-        if (vid) {
-          foundVideo = vid
-          break
+        if (el.matches?.('[data-testid="videoPlayer"], [data-testid="videoComponent"]')) {
+          let vid = el.querySelector('video')
+          if (vid) {
+            foundVideo = vid
+            break
+          }
         }
       }
 
       if (foundVideo) {
         lastContextMenuVideoTarget = foundVideo
-      } else if (target) {
-        lastContextMenuVideoTarget =
-          target.closest('video') ||
-          target.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]') ||
-          target.querySelector?.('video') ||
-          target
+        let r = foundVideo.getBoundingClientRect()
+        let frameResult = captureVideoFrame(foundVideo)
+        lastContextMenuMedia = {
+          type: 'video',
+          video: foundVideo,
+          frameResult,
+          rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+          dpr: window.devicePixelRatio || 1,
+          timestamp: lastContextMenuVideoTimestamp,
+        }
+      } else {
+        let imageUrl = extractContextMenuImageUrl(target, event.clientX, event.clientY)
+        if (imageUrl) {
+          lastContextMenuMedia = {
+            type: 'image',
+            imageUrl,
+            timestamp: lastContextMenuVideoTimestamp,
+          }
+        } else {
+          lastContextMenuMedia = null
+        }
+
+        if (target) {
+          lastContextMenuVideoTarget =
+            target.closest('video') ||
+            target.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]') ||
+            target
+        }
       }
 
       startWatchingForVideoContextMenu()
@@ -11306,6 +11486,11 @@ const configureCss = (() => {
         cssRules.push(`
         /* Top-level overlay search bar behavior */
         @media only screen and (min-width: 988px) {
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside),
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) > div,
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) div:has(> form[role="search"]) {
+            z-index: 99999 !important;
+          }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"] {
             visibility: visible !important;
             position: fixed !important;
@@ -11380,45 +11565,24 @@ const configureCss = (() => {
             display: none !important;
           }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) {
-            width: 360px !important;
+            width: 350px !important;
             max-width: calc(100vw - 32px) !important;
-            height: 42px !important;
-            box-sizing: border-box !important;
             z-index: 99999 !important;
           }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) > div:first-child > div {
             width: 100% !important;
-            height: 42px !important;
-            border-radius: 9999px !important;
-            display: flex !important;
-            align-items: center !important;
-            padding: 0 12px !important;
-            overflow: visible !important;
-            background-color: var(--cpft-background, #000) !important;
-            backdrop-filter: blur(16px) !important;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45) !important;
-            border: 1px solid rgb(29, 155, 240) !important;
             box-sizing: border-box !important;
-          }
-          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"] > div:first-child > div div {
-            border: none !important;
-            background: transparent !important;
-            outline: none !important;
-            box-shadow: none !important;
           }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) input {
             width: 100% !important;
             opacity: 1 !important;
             pointer-events: auto !important;
             padding-left: 8px !important;
-            transition: opacity 0.15s ease-in !important;
           }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) :is([role="listbox"], div[style*="left: -12px"], div[style*="left: -8px"]) {
-            position: absolute !important;
-            top: 48px !important;
             right: 0 !important;
             left: unset !important;
-            width: 360px !important;
+            width: 350px !important;
             max-width: calc(100vw - 32px) !important;
             z-index: 100000 !important;
           }
@@ -11462,6 +11626,11 @@ const configureCss = (() => {
         cssRules.push(`
         /* Standard sidebar collapsible search behavior */
         @media only screen and (min-width: 988px) {
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside),
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) > div,
+          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) div:has(> form[role="search"]) {
+            z-index: 99999 !important;
+          }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"] {
             position: relative !important;
             top: unset !important;
@@ -11534,34 +11703,17 @@ const configureCss = (() => {
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) {
             width: 350px !important;
             max-width: 100% !important;
-            height: 42px !important;
             box-sizing: border-box !important;
           }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) > div:first-child > div {
             width: 100% !important;
-            height: 42px !important;
-            border-radius: 9999px !important;
-            border: 1px solid rgb(29, 155, 240) !important;
-            background-color: var(--cpft-background, #000) !important;
-            backdrop-filter: blur(16px) !important;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45) !important;
             box-sizing: border-box !important;
-            padding: 0 12px !important;
-            display: flex !important;
-            align-items: center !important;
-          }
-          body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"] > div:first-child > div div {
-            border: none !important;
-            background: transparent !important;
-            outline: none !important;
-            box-shadow: none !important;
           }
           body:not(.Search) :is(${Selectors.SIDEBAR}, main + aside) form[role="search"]:is(:focus-within, .SearchExpanded) input {
             width: 100% !important;
             opacity: 1 !important;
             pointer-events: auto !important;
             padding-left: 8px !important;
-            transition: opacity 0.15s ease-in !important;
           }
         }
         `)
@@ -13495,6 +13647,7 @@ const configureThemeCss = (() => {
       }
       .cpft-single-video-card {
         --cpft-max-video-height: min(70vh, 650px);
+        width: 100% !important;
         max-width: min(calc(var(--cpft-max-video-height) * var(--cpft-video-ar, 1)), 100%) !important;
         margin-left: 0 !important;
         margin-right: 0 !important;
@@ -13505,7 +13658,6 @@ const configureThemeCss = (() => {
       .cpft-single-video-card [data-testid="videoComponent"] {
         max-width: 100% !important;
         width: 100% !important;
-        height: 100% !important;
         margin-left: 0 !important;
         margin-right: 0 !important;
       }
@@ -16604,7 +16756,7 @@ function onDisabled() {
   document.querySelectorAll('.cpft_universal_search_action').forEach(el => el.remove())
   document.querySelectorAll('form[role="search"].SearchExpanded').forEach(el => el.classList.remove('SearchExpanded'))
   document.querySelectorAll('.cpft-nav-label-container, .cpft-tweet-label, .cpft-account-label-container').forEach(el => el.remove())
-  document.querySelectorAll('[data-cpft-menu-item="open-video-in-new-tab"]').forEach(el => el.remove())
+  document.querySelectorAll('[data-cpft-menu-item]').forEach(el => el.remove())
   teardownAutoExpandCaptions()
 }
 
@@ -18604,6 +18756,7 @@ const configureCss = (() => {
       }
       .cpft-single-video-card {
         --cpft-max-video-height: min(70vh, 650px);
+        width: 100% !important;
         max-width: min(calc(var(--cpft-max-video-height) * var(--cpft-video-ar, 1)), 100%) !important;
         margin-left: 0 !important;
         margin-right: 0 !important;
@@ -18614,7 +18767,6 @@ const configureCss = (() => {
       .cpft-single-video-card [data-testid="videoComponent"] {
         max-width: 100% !important;
         width: 100% !important;
-        height: 100% !important;
         margin-left: 0 !important;
         margin-right: 0 !important;
       }
@@ -20802,7 +20954,7 @@ function onDisabled() {
   document.querySelectorAll('.cpft_universal_search_action').forEach(el => el.remove())
   document.querySelectorAll('form[role="search"].SearchExpanded').forEach(el => el.classList.remove('SearchExpanded'))
   document.querySelectorAll('.cpft-nav-label-container, .cpft-tweet-label, .cpft-account-label-container').forEach(el => el.remove())
-  document.querySelectorAll('[data-cpft-menu-item="open-video-in-new-tab"]').forEach(el => el.remove())
+  document.querySelectorAll('[data-cpft-menu-item]').forEach(el => el.remove())
   teardownAutoExpandCaptions()
   configureTitleSetter()
   configureVideoLooping()

@@ -109,7 +109,7 @@ chrome.storage.local.onChanged.addListener((changes) => {
   }
 })
 
-// Listen for download requests and tab opening from content script
+// Listen for download requests, tab opening, and reverse search from content script
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'DOWNLOAD_MEDIA') {
     handleDownloadMedia(message, sendResponse)
@@ -118,7 +118,232 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'OPEN_TAB') {
     handleOpenTab(message, sender)
   }
+  if (message?.type === 'REVERSE_SEARCH') {
+    handleReverseSearch(message, sender.tab)
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => {
+        console.error('[CPFT] Reverse search failed:', err)
+        sendResponse({ ok: false, error: String(err) })
+      })
+    return true
+  }
+  if (message?.type === 'GET_REVERSE_SEARCH_FRAME') {
+    const entry = pendingFrameUploads.get(message.id) || null
+    if (entry) {
+      entry.readsRemaining -= 1
+      if (entry.readsRemaining <= 0) pendingFrameUploads.delete(message.id)
+    }
+    sendResponse(entry ? { frameDataUrl: entry.frameDataUrl } : null)
+    return false
+  }
 })
+
+/** @type {Map<string, { frameDataUrl: string, readsRemaining: number, createdAt: number }>} */
+const pendingFrameUploads = new Map()
+
+function storePendingFrame(frameDataUrl, count) {
+  const now = Date.now()
+  for (const [k, v] of pendingFrameUploads.entries()) {
+    if (now - v.createdAt > 60000) pendingFrameUploads.delete(k)
+  }
+  const id = `${now}-${Math.random().toString(36).slice(2, 10)}`
+  pendingFrameUploads.set(id, { frameDataUrl, readsRemaining: count, createdAt: now })
+  return id
+}
+
+//#region Reverse Image / Video-Frame Search
+const CONTEXT_MENU_PARENT_ID = 'cpft-reverse-search-parent'
+const CONTEXT_MENU_LENS_ID = 'cpft-search-lens'
+const CONTEXT_MENU_YANDEX_ID = 'cpft-search-yandex'
+const CONTEXT_MENU_BOTH_ID = 'cpft-search-both'
+const TWITTER_URL_PATTERNS = ['https://x.com/*', 'https://twitter.com/*']
+
+function registerContextMenus() {
+  if (!chrome.contextMenus) return
+  chrome.contextMenus.removeAll(() => {
+    if (chrome.runtime.lastError) return
+    chrome.contextMenus.create({
+      id: CONTEXT_MENU_PARENT_ID,
+      title: 'Reverse Search (Google Lens / Yandex)',
+      contexts: ['image', 'video', 'page', 'link'],
+      documentUrlPatterns: TWITTER_URL_PATTERNS,
+    })
+    chrome.contextMenus.create({
+      id: CONTEXT_MENU_LENS_ID,
+      parentId: CONTEXT_MENU_PARENT_ID,
+      title: 'Search with Google Lens',
+      contexts: ['image', 'video', 'page', 'link'],
+      documentUrlPatterns: TWITTER_URL_PATTERNS,
+    })
+    chrome.contextMenus.create({
+      id: CONTEXT_MENU_YANDEX_ID,
+      parentId: CONTEXT_MENU_PARENT_ID,
+      title: 'Search with Yandex Images',
+      contexts: ['image', 'video', 'page', 'link'],
+      documentUrlPatterns: TWITTER_URL_PATTERNS,
+    })
+    chrome.contextMenus.create({
+      id: CONTEXT_MENU_BOTH_ID,
+      parentId: CONTEXT_MENU_PARENT_ID,
+      title: 'Search with both',
+      contexts: ['image', 'video', 'page', 'link'],
+      documentUrlPatterns: TWITTER_URL_PATTERNS,
+    })
+  })
+}
+
+registerContextMenus()
+
+if (chrome.contextMenus?.onClicked) {
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    let provider = null
+    if (info.menuItemId === CONTEXT_MENU_LENS_ID) provider = 'lens'
+    else if (info.menuItemId === CONTEXT_MENU_YANDEX_ID) provider = 'yandex'
+    else if (info.menuItemId === CONTEXT_MENU_BOTH_ID) provider = 'both'
+    if (!provider || !tab?.id) return
+
+    chrome.tabs.sendMessage(tab.id, { type: 'GET_LAST_CONTEXT_MEDIA' }, (media) => {
+      if (chrome.runtime.lastError || !media) {
+        if (info.srcUrl && info.mediaType === 'image') {
+          handleReverseSearch(
+            { provider, targetType: 'image', imageUrl: upgradeTwimgUrl(info.srcUrl) },
+            tab,
+          ).catch((err) => console.error('[CPFT] Context menu reverse search error:', err))
+        }
+        return
+      }
+      handleReverseSearch(
+        {
+          provider,
+          targetType: media.type,
+          imageUrl: media.imageUrl || (info.srcUrl ? upgradeTwimgUrl(info.srcUrl) : null),
+          frameResult: media.frameResult || null,
+          rect: media.rect || null,
+          dpr: media.dpr || 1,
+        },
+        tab,
+      ).catch((err) => console.error('[CPFT] Context menu reverse search error:', err))
+    })
+  })
+}
+
+function upgradeTwimgUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl)
+    if (u.hostname === 'pbs.twimg.com' && u.pathname.startsWith('/media/')) {
+      u.searchParams.set('name', 'orig')
+      return u.toString()
+    }
+  } catch {}
+  return rawUrl
+}
+
+async function dataUrlToBlob(dataUrl) {
+  const res = await fetch(dataUrl)
+  return await res.blob()
+}
+
+async function cropVisibleTabToBlob(tab, rect, dpr = 1) {
+  const screenshotDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' })
+  if (typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap === 'function') {
+    const res = await fetch(screenshotDataUrl)
+    const blob = await res.blob()
+    const bitmap = await createImageBitmap(blob)
+    const sx = Math.max(0, Math.round(rect.left * dpr))
+    const sy = Math.max(0, Math.round(rect.top * dpr))
+    const sw = Math.min(bitmap.width - sx, Math.round(rect.width * dpr))
+    const sh = Math.min(bitmap.height - sy, Math.round(rect.height * dpr))
+    if (sw <= 0 || sh <= 0) {
+      bitmap.close()
+      throw new Error('Invalid crop dimensions')
+    }
+    const canvas = new OffscreenCanvas(sw, sh)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      bitmap.close()
+      throw new Error('OffscreenCanvas 2D context unavailable')
+    }
+    ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh)
+    bitmap.close()
+    return await canvas.convertToBlob({ type: 'image/png' })
+  }
+
+  // Fallback to content script canvas cropping (e.g. MV2 environments without OffscreenCanvas)
+  const cropped = await new Promise((resolve, reject) => {
+    chrome.tabs.sendMessage(
+      tab.id,
+      { type: 'CROP_VISIBLE_TAB_FRAME', dataUrl: screenshotDataUrl, rect, dpr },
+      (resp) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message))
+        } else if (!resp?.ok || !resp.dataUrl) {
+          reject(new Error(resp?.reason || 'Content script crop failed'))
+        } else {
+          resolve(resp.dataUrl)
+        }
+      },
+    )
+  })
+  return await dataUrlToBlob(cropped)
+}
+
+function openResultTab(url, openerTab) {
+  /** @type {chrome.tabs.CreateProperties} */
+  const props = { url, active: true }
+  if (openerTab?.id) props.openerTabId = openerTab.id
+  chrome.tabs.create(props)
+}
+
+async function handleReverseSearch(message, tab) {
+  const { provider, targetType, imageUrl, frameResult, rect, dpr } = message
+  const useLens = provider === 'lens' || provider === 'both'
+  const useYandex = provider === 'yandex' || provider === 'both'
+  if (!useLens && !useYandex) return
+
+  if (targetType === 'image' && imageUrl) {
+    const cleanUrl = upgradeTwimgUrl(imageUrl)
+    if (useLens) {
+      openResultTab(`https://lens.google.com/uploadbyurl?url=${encodeURIComponent(cleanUrl)}`, tab)
+    }
+    if (useYandex) {
+      openResultTab(
+        `https://yandex.com/images/search?rpt=imageview&url=${encodeURIComponent(cleanUrl)}`,
+        tab,
+      )
+    }
+    return
+  }
+
+  if (targetType === 'video') {
+    let frameDataUrl = null
+    if (frameResult?.ok && frameResult.dataUrl) {
+      frameDataUrl = frameResult.dataUrl
+    } else if (rect && tab?.id) {
+      const croppedBlob = await cropVisibleTabToBlob(tab, rect, dpr || 1)
+      frameDataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(new Error('Failed to read cropped frame'))
+        reader.readAsDataURL(croppedBlob)
+      })
+    }
+    if (!frameDataUrl) {
+      throw new Error('Could not capture video frame via canvas or tab screenshot')
+    }
+
+    const providers = []
+    if (useLens) providers.push('lens')
+    if (useYandex) providers.push('yandex')
+    const id = storePendingFrame(frameDataUrl, providers.length)
+    for (const p of providers) {
+      const url = chrome.runtime.getURL(
+        `reverse-search.html?id=${encodeURIComponent(id)}&provider=${encodeURIComponent(p)}`,
+      )
+      openResultTab(url, tab)
+    }
+  }
+}
+//#endregion
 
 function handleOpenTab(message, sender) {
   const { url, active = false } = message

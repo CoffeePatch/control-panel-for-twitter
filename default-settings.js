@@ -9,7 +9,7 @@ export const DEFAULT_SETTINGS = {
   addAddMutedWordMenuItem: true,
   addFocusedTweetAccountLocation: false,
   bypassAgeVerification: true,
-  bypassMediaContextMenu: true,
+  bypassMediaContextMenu: false,
   cleanTweetLinks: true,
   darkModeTheme: 'lightsOut',
   defaultFollowingToRecent: true,

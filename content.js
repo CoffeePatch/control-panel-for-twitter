@@ -216,6 +216,81 @@ document.addEventListener('cpftOpenTab', (event) => {
   })
 })
 
+// Forward reverse search requests from page context to background service worker
+document.addEventListener('cpftReverseSearch', (event) => {
+  const data = /** @type {any} */ (event).detail
+  if (!data || typeof data !== 'object') return
+  chrome.runtime.sendMessage(
+    {
+      type: 'REVERSE_SEARCH',
+      provider: data.provider,
+      targetType: data.targetType,
+      imageUrl: data.imageUrl || null,
+      frameResult: data.frameResult || null,
+      rect: data.rect || null,
+      dpr: data.dpr || 1,
+    },
+    () => {
+      if (chrome.runtime.lastError) {
+        console.error('[CPFT] Reverse search error:', chrome.runtime.lastError.message)
+      }
+    },
+  )
+})
+
+// Respond to background requests for last right-clicked media or fallback tab-crop
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === 'GET_LAST_CONTEXT_MEDIA') {
+    let resolved = false
+    const onResponse = (event) => {
+      resolved = true
+      sendResponse(/** @type {any} */ (event).detail || null)
+    }
+    document.addEventListener('cpftResponseContextMedia', onResponse, { once: true })
+    document.dispatchEvent(new CustomEvent('cpftRequestContextMedia'))
+    if (!resolved) {
+      document.removeEventListener('cpftResponseContextMedia', onResponse)
+      sendResponse(null)
+    }
+    return false
+  }
+  if (message?.type === 'CROP_VISIBLE_TAB_FRAME') {
+    const { dataUrl, rect, dpr = 1 } = message
+    if (!dataUrl || !rect) {
+      sendResponse({ ok: false, reason: 'missing-crop-params' })
+      return false
+    }
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const sx = Math.max(0, Math.round(rect.left * dpr))
+        const sy = Math.max(0, Math.round(rect.top * dpr))
+        const sw = Math.min(img.naturalWidth - sx, Math.round(rect.width * dpr))
+        const sh = Math.min(img.naturalHeight - sy, Math.round(rect.height * dpr))
+        if (sw <= 0 || sh <= 0) {
+          sendResponse({ ok: false, reason: 'invalid-crop-dimensions' })
+          return
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = sw
+        canvas.height = sh
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          sendResponse({ ok: false, reason: 'no-2d-context' })
+          return
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh)
+        sendResponse({ ok: true, dataUrl: canvas.toDataURL('image/png') })
+      } catch (e) {
+        sendResponse({ ok: false, reason: String(e) })
+      }
+    }
+    img.onerror = () => sendResponse({ ok: false, reason: 'image-load-failed' })
+    img.src = dataUrl
+    return true
+  }
+})
+
 // Store video diagnostic incidents from page context to extension storage
 document.addEventListener('cpftVideoDiagnosticIncident', (event) => {
   const incident = /** @type {any} */ (event).detail

@@ -27,6 +27,8 @@ module.exports = {
     '!options.css',
     '!options.html',
     '!options.js',
+    '!reverse-search.html',
+    '!reverse-search.js',
     '!schemas.js',
     '!script.js',
     '!shared',

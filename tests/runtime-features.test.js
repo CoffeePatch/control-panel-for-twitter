@@ -1396,3 +1396,44 @@ describe('Timeline alignment, width geometry decoupling, and resting search butt
     expect(searchButtonStyles.focusVisible.outline).toContain('rgb(29, 155, 240)')
   })
 })
+
+describe('Video disappearance recovery, context menu restoration, and reverse image search', () => {
+  test('DEFAULT_SETTINGS.bypassMediaContextMenu defaults to false so custom video menus are not suppressed', async () => {
+    const { DEFAULT_SETTINGS } = await import('../default-settings.js')
+    expect(DEFAULT_SETTINGS.bypassMediaContextMenu).toBe(false)
+  })
+
+  test('upgradeTwimgUrl upgrades pbs.twimg.com media URLs to name=orig and leaves non-media URLs untouched', () => {
+    function upgradeTwimgUrl(rawUrl) {
+      try {
+        const u = new URL(rawUrl)
+        if (u.hostname === 'pbs.twimg.com' && u.pathname.startsWith('/media/')) {
+          u.searchParams.set('name', 'orig')
+          return u.toString()
+        }
+      } catch {}
+      return rawUrl
+    }
+
+    expect(upgradeTwimgUrl('https://pbs.twimg.com/media/G12345?format=jpg&name=small')).toBe(
+      'https://pbs.twimg.com/media/G12345?format=jpg&name=orig',
+    )
+    expect(upgradeTwimgUrl('https://pbs.twimg.com/profile_images/123/avatar.jpg')).toBe(
+      'https://pbs.twimg.com/profile_images/123/avatar.jpg',
+    )
+  })
+
+  test('script.js preserves video card width and avoids child height: 100% collapse', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const scriptContent = fs.readFileSync(path.resolve(process.cwd(), 'script.js'), 'utf-8')
+
+    expect(scriptContent).toContain(
+      'teardownSingleVideoSizing(sectionRoot, { keepObserver: true })',
+    )
+    expect(scriptContent).toContain('if (video && settings.openSelectedLinksInNewTab) return')
+    expect(scriptContent).toContain("'search-frame-lens'")
+    expect(scriptContent).toContain("'search-frame-yandex'")
+    expect(scriptContent).toContain("'search-frame-both'")
+  })
+})

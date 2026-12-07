@@ -3725,6 +3725,20 @@ function addStyle(css = '') {
 }
 
 /**
+ * Hides a native media container while a custom Full View grid stands in for it.
+ *
+ * The class is applied when the grid is built, so this rule has to be present in
+ * whichever stylesheet is active - without it the native media stays visible and
+ * both layouts render at once. Declared here because the rweb and xweb page
+ * scripts are separate IIFEs that each generate their own stylesheet.
+ */
+const HIDDEN_ORIGINAL_MEDIA_CSS = `
+  .cpft-original-media-hidden {
+    display: none !important;
+  }
+`
+
+/**
  * @param {string} str
  * @returns {string}
  */
@@ -13142,7 +13156,7 @@ const configureCss = (() => {
     }
 
     if (isFullViewEnabled()) {
-      cssRules.push(`
+      cssRules.push(`${HIDDEN_ORIGINAL_MEDIA_CSS}
       /* Full View multi-image grid (multi-image posts in full view) */
       .cpft-fullview-container {
         position: relative !important;
@@ -13320,7 +13334,7 @@ const configureDynamicCss = (() => {
     }
 
     if (isFullViewEnabled()) {
-      cssRules.push(`
+      cssRules.push(`${HIDDEN_ORIGINAL_MEDIA_CSS}
       /* Full View multi-image grid (multi-image posts in full view) */
       .cpft-fullview-container {
         position: relative !important;
@@ -19960,7 +19974,7 @@ const configureCss = (() => {
     }
 
     if (isFullViewEnabled()) {
-      cssRules.push(`
+      cssRules.push(`${HIDDEN_ORIGINAL_MEDIA_CSS}
       /* Full View multi-image grid (multi-image posts in full view) */
       .cpft-fullview-container {
         position: relative !important;

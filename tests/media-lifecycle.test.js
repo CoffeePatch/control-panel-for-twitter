@@ -141,6 +141,18 @@ async function disableApp(app) {
   await flush(4)
 }
 
+/**
+ * Collects the CSS the page script actually injected into the document.
+ * @param {any} document
+ * @returns {string}
+ */
+function injectedCss(document) {
+  return Array.from(document.head.children)
+    .filter((el) => el.localName === 'style')
+    .map((el) => el.textContent)
+    .join('\n')
+}
+
 afterEach(() => {
   vi.useRealTimers()
 })
@@ -272,6 +284,76 @@ describe('Media lifecycle: Full View reparenting', () => {
     expect($tweet.querySelectorAll('.cpft-fullview-container')).toHaveLength(0)
     expect($videoPlayer.closest('.cpft-original-media-hidden')).toBeNull()
     expect($tweet.querySelector('.cpft-original-media-hidden')).toBeNull()
+  })
+
+  test('injects the rule that hides the native media while the grid is shown', async () => {
+    // The class alone does nothing: without this rule the native media layout
+    // stays visible and renders alongside the custom grid
+    const { app } = await mountMediaTweet({
+      entities: [videoEntity('a'), photoEntity('b')],
+      rendered: ['video', 'photo'],
+      switchToFullView: true,
+    })
+
+    const css = injectedCss(app.document)
+    expect(css).toMatch(/\.cpft-original-media-hidden\s*\{[^}]*display:\s*none\s*!important/)
+    // The grid itself must stay visible, so it is never given the hiding class
+    expect(css).toMatch(/\.cpft-fullview-container\s*\{[^}]*display:\s*grid/)
+  })
+
+  test('does not inject the hiding rule when Full View is off', async () => {
+    const { app } = await mountMediaTweet({
+      entities: [videoEntity('a'), photoEntity('b')],
+      rendered: ['video', 'photo'],
+    })
+
+    const $tweet = app.document.querySelector('article [data-media-group]')
+    expect($tweet.closest('.cpft-original-media-hidden')).toBeNull()
+    expect(injectedCss(app.document)).not.toMatch(/\.cpft-original-media-hidden\s*\{/)
+  })
+
+  test('keeps the hiding rule across a Full View teardown and re-entry', async () => {
+    const { app, $tweet } = await mountMediaTweet({
+      entities: [videoEntity('a'), photoEntity('b')],
+      rendered: ['video', 'photo'],
+      switchToFullView: true,
+    })
+    expect($tweet.querySelector('.cpft-original-media-hidden')).not.toBeNull()
+
+    // Leaving and re-entering Full View rebuilds the stylesheet each time
+    await app.updateSettings({ mediaView: 'default' })
+    await flush(10)
+    expect($tweet.querySelector('.cpft-original-media-hidden')).toBeNull()
+    // Default View hides nothing, so the class must not survive teardown
+    expect(injectedCss(app.document)).not.toMatch(/\.cpft-original-media-hidden\s*\{/)
+
+    await app.updateSettings({ mediaView: 'full' })
+    await flush(10)
+    const $hidden = $tweet.querySelector('.cpft-original-media-hidden')
+    expect($hidden).not.toBeNull()
+    expect(injectedCss(app.document)).toMatch(/\.cpft-original-media-hidden\s*\{/)
+  })
+
+  test('every Full View stylesheet block emits the hiding rule', async () => {
+    // The shim only boots the xweb page script, but both dialects generate their
+    // own Full View stylesheets. Each block must reference the shared rule, or
+    // that dialect renders the native media alongside the grid.
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const source = fs.readFileSync(path.resolve(process.cwd(), 'script.js'), 'utf-8')
+
+    // Runtime branches also test isFullViewEnabled(); only the CSS builders push
+    // a Full View stylesheet block, and each of those must start with the rule
+    const blocks = source
+      .split('if (isFullViewEnabled()) {')
+      .slice(1)
+      .filter((block) => block.trimStart().startsWith('cssRules.push('))
+    expect(blocks).toHaveLength(3)
+    for (const block of blocks) {
+      expect(block.slice(0, 200)).toContain('HIDDEN_ORIGINAL_MEDIA_CSS')
+    }
+    // The rule itself must hide, not merely decorate
+    expect(source).toMatch(/\.cpft-original-media-hidden\s*\{\s*display:\s*none\s*!important/)
   })
 
   test('keeps its bookkeeping when there is nowhere safe to restore a player', async () => {

@@ -17141,10 +17141,8 @@ async function main({processImmediately = false} = {}) {
  * are no longer handled by this extension.
  */
 function teardownMediaObservers() {
-  let $tweets = document.querySelectorAll('article, [data-cpft-single-video-owner]')
-  for (let $tweet of $tweets) {
+  for (let $tweet of document.querySelectorAll('article, [data-cpft-single-video-owner]')) {
     releaseSingleVideoObserver($tweet)
-    teardownSingleVideoSizing($tweet, {keepObserver: false})
   }
   for (let $root of document.querySelectorAll('article, .cpft-carousel-container')) {
     cancelMediaSectionRetry($root)
@@ -21388,10 +21386,8 @@ function onDebugChanged() {
  * are no longer handled by this extension.
  */
 function teardownMediaObservers() {
-  let $tweets = document.querySelectorAll('article, [data-cpft-single-video-owner]')
-  for (let $tweet of $tweets) {
+  for (let $tweet of document.querySelectorAll('article, [data-cpft-single-video-owner]')) {
     releaseSingleVideoObserver($tweet)
-    teardownSingleVideoSizing($tweet, {keepObserver: false})
   }
   for (let $root of document.querySelectorAll('article, .cpft-carousel-container')) {
     cancelMediaSectionRetry($root)

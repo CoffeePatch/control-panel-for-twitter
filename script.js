@@ -4979,20 +4979,11 @@ function resolveTweetMedia($tweet) {
         }
       }
       if (item.media_url_https) {
-        let photoUrl = item.media_url_https
-        if (photoUrl.includes('?')) {
-          photoUrl = photoUrl.replace(/name=[a-zA-Z0-9]+/, 'name=orig')
-          if (!photoUrl.includes('name=')) photoUrl += '&name=orig'
-        } else {
-          photoUrl = `${photoUrl}?format=jpg&name=orig`
-        }
-        let extMatch =
-          photoUrl.match(/format=([a-zA-Z0-9]+)/) || photoUrl.match(/\.([a-zA-Z0-9]+)(?:\?|$)/)
-        let ext = extMatch ? extMatch[1] : 'jpg'
+        let normalized = normalizeDownloadImageUrl(item.media_url_https)
         resolved.push({
-          url: photoUrl,
+          url: normalized.url,
           type: 'image',
-          ext,
+          ext: normalized.ext,
           metadata: owningMetadata,
         })
       }
@@ -5017,20 +5008,11 @@ function resolveTweetMedia($tweet) {
       if (!src || seenUrls.has(src)) continue
       if (src.includes('/profile_images/')) continue
       seenUrls.add(src)
-      let origUrl = src
-      if (origUrl.includes('?')) {
-        origUrl = origUrl.replace(/name=[a-zA-Z0-9]+/, 'name=orig')
-        if (!origUrl.includes('name=')) origUrl += '&name=orig'
-      } else {
-        origUrl = `${origUrl}?format=jpg&name=orig`
-      }
-      let extMatch =
-        origUrl.match(/format=([a-zA-Z0-9]+)/) || origUrl.match(/\.([a-zA-Z0-9]+)(?:\?|$)/)
-      let ext = extMatch ? extMatch[1] : 'jpg'
+      let normalized = normalizeDownloadImageUrl(src)
       resolved.push({
-        url: origUrl,
+        url: normalized.url,
         type: 'image',
-        ext,
+        ext: normalized.ext,
         metadata: owningMetadata,
       })
     }
@@ -5230,73 +5212,199 @@ function showButtonOutcome($btn, idleTitle, state, title) {
 }
 
 /**
- * Correlates each submitted URL with the outcome the extension reports for it,
- * so a button can show progress until the download is refused or accepted.
+ * Correlates each submitted download request with its initiation response and
+ * subsequent terminal transfer status from the extension.
  */
 const DOWNLOAD_RESULT_TIMEOUT_MS = 15000
-/** @type {Map<string, {resolve: (accepted: boolean) => void, timer: any}>} */
+let nextDownloadRequestId = 1
+/** @type {Map<string, {url: string, resolve: (result: {accepted: boolean, requestId: string, url: string, downloadId?: number, error?: string}) => void, timer: any}>} */
 const pendingDownloadResults = new Map()
+/** @type {Map<string, {batch: any, requestId: string, downloadId?: number}>} */
+const activeDownloadItemsByRequestId = new Map()
+/** @type {Map<number, {batch: any, requestId: string, downloadId: number}>} */
+const activeDownloadItemsByDownloadId = new Map()
+/** @type {Map<string, {status: string, error?: string}>} */
+const earlyDownloadStatusesByKey = new Map()
+
+function rememberEarlyDownloadStatus(key, detail) {
+  if (earlyDownloadStatusesByKey.size >= 200) {
+    const oldest = earlyDownloadStatusesByKey.keys().next().value
+    if (oldest !== undefined) earlyDownloadStatusesByKey.delete(oldest)
+  }
+  earlyDownloadStatusesByKey.set(key, { status: detail.status, error: detail.error })
+}
+
+function finalizeDownloadBatch(batch) {
+  if (batch.finalized || batch.pendingIds.size > 0) return
+  batch.finalized = true
+  if (batch.completed === batch.total) {
+    showButtonOutcome(batch.$btn, batch.idleTitle, 'cpft_success', 'Download complete')
+  } else if (batch.completed === 0) {
+    let title = batch.lastError ? `Download failed: ${batch.lastError}` : 'Download failed'
+    showButtonOutcome(batch.$btn, batch.idleTitle, 'cpft_error', title)
+  } else {
+    showButtonOutcome(
+      batch.$btn,
+      batch.idleTitle,
+      'cpft_error',
+      `Downloaded ${batch.completed} of ${batch.total} files`,
+    )
+  }
+}
+
+function applyTerminalDownloadStatus(itemEntry, status, errorMessage) {
+  let { batch, requestId, downloadId } = itemEntry
+  activeDownloadItemsByRequestId.delete(requestId)
+  if (typeof downloadId === 'number') {
+    activeDownloadItemsByDownloadId.delete(downloadId)
+  }
+  if (!batch.pendingIds.has(requestId)) return
+  batch.pendingIds.delete(requestId)
+  if (status === 'complete') {
+    batch.completed += 1
+  } else {
+    batch.failed += 1
+    if (errorMessage) batch.lastError = errorMessage
+  }
+  finalizeDownloadBatch(batch)
+}
 
 document.addEventListener('cpftDownloadResult', (event) => {
   let detail = /** @type {any} */ (event).detail
-  let pending = detail?.url ? pendingDownloadResults.get(detail.url) : null
-  if (!pending) return
-  pendingDownloadResults.delete(detail.url)
+  if (!detail) return
+  let pending = detail.requestId ? pendingDownloadResults.get(detail.requestId) : null
+  let matchedKey = detail.requestId
+  if (!pending && detail.url) {
+    for (let [key, entry] of pendingDownloadResults.entries()) {
+      if (entry.url === detail.url) {
+        pending = entry
+        matchedKey = key
+        break
+      }
+    }
+  }
+  if (!pending || !matchedKey) return
+  pendingDownloadResults.delete(matchedKey)
   clearTimeout(pending.timer)
-  pending.resolve(detail.success === true)
+  pending.resolve({
+    accepted: detail.success === true,
+    requestId: matchedKey,
+    url: detail.url || pending.url,
+    downloadId: typeof detail.downloadId === 'number' ? detail.downloadId : undefined,
+    error: detail.error,
+  })
+})
+
+document.addEventListener('cpftDownloadStatus', (event) => {
+  let detail = /** @type {any} */ (event).detail
+  if (!detail || (detail.status !== 'complete' && detail.status !== 'interrupted')) return
+  let itemEntry =
+    (typeof detail.downloadId === 'number' && activeDownloadItemsByDownloadId.get(detail.downloadId)) ||
+    (detail.requestId && activeDownloadItemsByRequestId.get(detail.requestId)) ||
+    null
+
+  if (!itemEntry) {
+    if (typeof detail.downloadId === 'number') {
+      rememberEarlyDownloadStatus(`id:${detail.downloadId}`, detail)
+    }
+    if (detail.requestId) {
+      rememberEarlyDownloadStatus(`req:${detail.requestId}`, detail)
+    }
+    return
+  }
+
+  applyTerminalDownloadStatus(itemEntry, detail.status, detail.error)
 })
 
 /**
  * Submits URLs for download and resolves each once the extension accepts or
- * refuses it, in submission order. A missing answer resolves false so a button
- * can never stay in its progress state.
+ * refuses initiation. Transfer completion is tracked separately via cpftDownloadStatus.
  * @param {{url: string, filename: string, subfolder: string}[]} requests
- * @returns {Promise<boolean[]>}
+ * @returns {Promise<Array<{accepted: boolean, requestId: string, url: string, downloadId?: number, error?: string}>>}
  */
 function requestMediaDownloads(requests) {
-  let submitted = requests.map(
-    ({ url, filename, subfolder }) =>
-      new Promise((resolve) => {
-        // Register before dispatching: the bridge may answer synchronously
-        let timer = setTimeout(() => {
-          pendingDownloadResults.delete(url)
-          resolve(false)
-        }, DOWNLOAD_RESULT_TIMEOUT_MS)
-        pendingDownloadResults.set(url, {
-          resolve: (accepted) => {
-            clearTimeout(timer)
-            resolve(accepted)
-          },
-          timer,
-        })
-        document.dispatchEvent(
-          new CustomEvent('cpftDownloadMedia', { detail: { url, filename, subfolder } }),
-        )
-      }),
-  )
+  let submitted = requests.map(({ url, filename, subfolder }) => {
+    let requestId = `cpft_dl_${nextDownloadRequestId++}`
+    return new Promise((resolve) => {
+      // Register before dispatching: the bridge may answer synchronously
+      let timer = setTimeout(() => {
+        pendingDownloadResults.delete(requestId)
+        resolve({ accepted: false, requestId, url, error: 'Download initiation timed out' })
+      }, DOWNLOAD_RESULT_TIMEOUT_MS)
+      pendingDownloadResults.set(requestId, {
+        url,
+        resolve: (result) => {
+          clearTimeout(timer)
+          resolve(result)
+        },
+        timer,
+      })
+      document.dispatchEvent(
+        new CustomEvent('cpftDownloadMedia', {
+          detail: { requestId, url, filename, subfolder },
+        }),
+      )
+    })
+  })
   return Promise.all(submitted)
 }
 
 /**
- * Shows the aggregated outcome of the downloads submitted by one click.
+ * Tracks accepted downloads through terminal completion or interruption.
  * @param {HTMLButtonElement} $btn
  * @param {string} defaultTitle
- * @param {number} submitted
- * @param {number} accepted
+ * @param {Array<{accepted: boolean, requestId: string, url: string, downloadId?: number, error?: string}>} results
  */
-function applyDownloadOutcome($btn, defaultTitle, submitted, accepted) {
-  if (accepted === submitted) {
-    showButtonOutcome($btn, defaultTitle, 'cpft_success', 'Download started')
-  } else if (accepted === 0) {
-    showButtonOutcome($btn, defaultTitle, 'cpft_error', 'Download failed')
+function trackAcceptedDownloads($btn, defaultTitle, results) {
+  let batch = {
+    $btn,
+    idleTitle: defaultTitle,
+    total: results.length,
+    completed: 0,
+    failed: 0,
+    lastError: '',
+    finalized: false,
+    pendingIds: new Set(),
+  }
+
+  for (let r of results) {
+    if (!r.accepted) {
+      batch.failed += 1
+      if (r.error) batch.lastError = r.error
+      continue
+    }
+
+    let early =
+      (typeof r.downloadId === 'number' && earlyDownloadStatusesByKey.get(`id:${r.downloadId}`)) ||
+      earlyDownloadStatusesByKey.get(`req:${r.requestId}`) ||
+      null
+    if (typeof r.downloadId === 'number') {
+      earlyDownloadStatusesByKey.delete(`id:${r.downloadId}`)
+    }
+    earlyDownloadStatusesByKey.delete(`req:${r.requestId}`)
+
+    if (early) {
+      if (early.status === 'complete') {
+        batch.completed += 1
+      } else {
+        batch.failed += 1
+        if (early.error) batch.lastError = early.error
+      }
+      continue
+    }
+
+    let itemEntry = { batch, requestId: r.requestId, downloadId: r.downloadId }
+    batch.pendingIds.add(r.requestId)
+    activeDownloadItemsByRequestId.set(r.requestId, itemEntry)
+    if (typeof r.downloadId === 'number') {
+      activeDownloadItemsByDownloadId.set(r.downloadId, itemEntry)
+    }
+  }
+
+  if (batch.pendingIds.size === 0) {
+    finalizeDownloadBatch(batch)
   } else {
-    // Partially accepted: some files started, others were refused
-    showButtonOutcome(
-      $btn,
-      defaultTitle,
-      'cpft_error',
-      `Started ${accepted} of ${submitted} downloads`,
-    )
+    $btn.setAttribute('title', 'Downloading...')
   }
 }
 
@@ -5417,7 +5525,7 @@ function addDownloadButton($tweetOrContainer) {
       })
 
       let results = await requestMediaDownloads(downloads)
-      applyDownloadOutcome($btn, 'Download media', results.length, results.filter(Boolean).length)
+      trackAcceptedDownloads($btn, 'Download media', results)
     } catch (err) {
       error('Download error:', err)
       showButtonOutcome($btn, 'Download media', 'cpft_error', 'Download failed')
@@ -5518,7 +5626,7 @@ function addQuoteDownloadButton($quoteCard, $owner) {
       })
 
       let results = await requestMediaDownloads(downloads)
-      applyDownloadOutcome($btn, 'Download quoted media', results.length, results.filter(Boolean).length)
+      trackAcceptedDownloads($btn, 'Download quoted media', results)
     } catch (err) {
       error('Quote download error:', err)
       showButtonOutcome($btn, 'Download quoted media', 'cpft_error', 'Download failed')
@@ -6864,11 +6972,38 @@ function reparentVideoPlayer($videoPlayer, $newHost) {
 }
 
 /**
- * Normalizes Twitter media URLs to high-resolution (name=large).
+ * Normalizes a Twitter image URL to original quality while preserving format.
+ * @param {string} rawUrl
+ * @returns {{ url: string, ext: string }}
+ */
+function normalizeDownloadImageUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return { url: '', ext: 'jpg' }
+  let url = toHighResMediaUrl(rawUrl, 'orig', { stripExtension: false })
+  let ext = 'jpg'
+  try {
+    let u = new URL(url, location.origin)
+    let fmt = u.searchParams.get('format')
+    if (fmt) {
+      ext = fmt.toLowerCase() === 'jpeg' ? 'jpg' : fmt.toLowerCase()
+    } else {
+      let extMatch = u.pathname.match(/\.([a-zA-Z0-9]+)$/)
+      if (extMatch) {
+        let rawExt = extMatch[1].toLowerCase()
+        ext = rawExt === 'jpeg' ? 'jpg' : rawExt
+      }
+    }
+  } catch {}
+  return { url, ext }
+}
+
+/**
+ * Normalizes Twitter media URLs to high-resolution (name=large by default).
  * @param {string} url
+ * @param {string} [targetName]
+ * @param {{ stripExtension?: boolean }} [options]
  * @returns {string}
  */
-function toHighResMediaUrl(url) {
+function toHighResMediaUrl(url, targetName = 'large', { stripExtension = true } = {}) {
   if (!url || typeof url !== 'string') return ''
   if (!url.includes('twimg.com/media/')) return url
 
@@ -6876,8 +7011,10 @@ function toHighResMediaUrl(url) {
     let u = new URL(url, location.origin)
     let extMatch = u.pathname.match(/\.([a-zA-Z0-9]+)$/)
     if (extMatch) {
-      let ext = extMatch[1]
-      u.pathname = u.pathname.slice(0, -extMatch[0].length)
+      let ext = extMatch[1].toLowerCase() === 'jpeg' ? 'jpg' : extMatch[1].toLowerCase()
+      if (stripExtension) {
+        u.pathname = u.pathname.slice(0, -extMatch[0].length)
+      }
       if (!u.searchParams.has('format')) {
         u.searchParams.set('format', ext)
       }
@@ -6886,8 +7023,8 @@ function toHighResMediaUrl(url) {
       u.searchParams.set('format', 'jpg')
     }
     let currentName = u.searchParams.get('name')
-    if (currentName !== 'orig') {
-      u.searchParams.set('name', 'large')
+    if (targetName === 'orig' || currentName !== 'orig') {
+      u.searchParams.set('name', targetName)
     }
     return u.toString()
   } catch {

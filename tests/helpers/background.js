@@ -3,11 +3,13 @@ import { vi } from 'vitest'
 /**
  * Minimal `chrome` API surface used by background.js, with the download and
  * messaging events exposed so tests can drive them.
- * @param {{manifestVersion?: 2 | 3, version?: string, onDeterminingFilename?: boolean}} [options]
+ * @param {{manifestVersion?: 2 | 3, version?: string, onDeterminingFilename?: boolean, sessionStorage?: Record<string, any>, downloadItems?: Map<number, any>}} [options]
  */
 export function createBackgroundChromeMock(options = {}) {
   const { manifestVersion = 3, version = '4.99.0', onDeterminingFilename = true } = options
   const storage = {}
+  const sessionStorage = { ...(options.sessionStorage || {}) }
+  const downloadItems = options.downloadItems || new Map()
 
   /** @returns {{addListener: Function, listeners: Function[]}} */
   const event = () => {
@@ -26,12 +28,18 @@ export function createBackgroundChromeMock(options = {}) {
     onCreated: event(),
     onDeterminingFilename: event(),
     onErased: event(),
+    onChanged: event(),
   }
 
   const downloads = {
     download: vi.fn((_options, callback) => callback(1)),
+    search: vi.fn((query, callback) => {
+      const item = typeof query?.id === 'number' ? downloadItems.get(query.id) : undefined
+      callback?.(item ? [item] : [])
+    }),
     onCreated: events.onCreated,
     onErased: events.onErased,
+    onChanged: events.onChanged,
   }
   if (onDeterminingFilename) downloads.onDeterminingFilename = events.onDeterminingFilename
 
@@ -79,20 +87,31 @@ export function createBackgroundChromeMock(options = {}) {
         onChanged: events.onStorageChanged,
       },
       session: {
-        get: vi.fn((_keys, callback) => callback?.({})),
-        set: vi.fn((_values, callback) => callback?.()),
+        get: vi.fn((keys, callback) => {
+          const result = {}
+          const keyList =
+            typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys ?? {})
+          for (const key of keyList) {
+            if (Object.hasOwn(sessionStorage, key)) result[key] = sessionStorage[key]
+          }
+          callback?.(result)
+        }),
+        set: vi.fn((values, callback) => {
+          Object.assign(sessionStorage, values)
+          callback?.()
+        }),
       },
     },
-    tabs: { create: vi.fn(), sendMessage: vi.fn() },
+    tabs: { create: vi.fn(), sendMessage: vi.fn((_tabId, _msg, cb) => cb?.()) },
   }
 
-  return { chrome: chromeMock, events, storage }
+  return { chrome: chromeMock, events, storage, sessionStorage, downloadItems }
 }
 
 /**
  * Loads background.js against the mock and returns the registered message
  * listener plus helpers to drive download lifecycle events.
- * @param {{manifestVersion?: 2 | 3, version?: string, onDeterminingFilename?: boolean}} [options]
+ * @param {{manifestVersion?: 2 | 3, version?: string, onDeterminingFilename?: boolean, sessionStorage?: Record<string, any>, downloadItems?: Map<number, any>}} [options]
  */
 export async function bootBackground(options = {}) {
   const mock = createBackgroundChromeMock(options)
@@ -130,7 +149,7 @@ export async function bootBackground(options = {}) {
      * with the response body.
      * @param {any} message
      */
-    send(message) {
+    send(message, sender = {}) {
       return new Promise((resolve) => {
         let settled = false
         const sendResponse = (response) => {
@@ -138,9 +157,15 @@ export async function bootBackground(options = {}) {
           settled = true
           resolve(response)
         }
-        const keepChannelOpen = messageListeners[0](message, {}, sendResponse)
+        const keepChannelOpen = messageListeners[0](message, sender, sendResponse)
         if (keepChannelOpen !== true && !settled) resolve(undefined)
       })
+    },
+    /** @param {Record<string, any>} delta */
+    fireOnChanged(delta) {
+      for (const listener of mock.events.onChanged.listeners) {
+        listener(delta)
+      }
     },
     /** @param {number} [downloadId] */
     fireOnDeterminingFilename(downloadId, item = {}) {

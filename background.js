@@ -112,7 +112,7 @@ chrome.storage.local.onChanged.addListener((changes) => {
 // Listen for download requests, tab opening, and reverse search from content script
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'DOWNLOAD_MEDIA') {
-    handleDownloadMedia(message, sendResponse)
+    handleDownloadMedia(message, sendResponse, sender)
     return true
   }
   if (message?.type === 'OPEN_TAB') {
@@ -381,6 +381,8 @@ function handleOpenTab(message, sender) {
  * @property {number} timestamp
  * @property {(response: any) => void} sendResponse
  * @property {boolean} responded
+ * @property {string} [requestId]
+ * @property {number} [tabId]
  * @property {number} [downloadId]
  * @property {boolean} [determined]
  * @property {boolean} [timedOut]
@@ -389,6 +391,96 @@ function handleOpenTab(message, sender) {
 
 /** @type {Map<string, { inFlight: PendingDownloadEntry | null, timedOut: PendingDownloadEntry[], queue: PendingDownloadEntry[] }>} */
 const downloadQueuesByUrl = new Map()
+
+/** @type {Map<number, { requestId?: string, tabId?: number, url: string }>} */
+const trackedDownloadsById = new Map()
+/** @type {Map<number, { status: 'complete' | 'interrupted', error?: string, url?: string }>} */
+const earlyTerminalById = new Map()
+/** @type {Set<number>} */
+const settledDownloadIds = new Set()
+const SESSION_DOWNLOADS_KEY = 'cpftActiveDownloads'
+
+function hasSessionStorage() {
+  return (
+    typeof chrome !== 'undefined' &&
+    typeof chrome.storage?.session?.get === 'function' &&
+    typeof chrome.storage?.session?.set === 'function'
+  )
+}
+
+/** @param {number} downloadId @param {{ requestId?: string, tabId?: number, url: string }} info */
+function trackActiveDownload(downloadId, info) {
+  trackedDownloadsById.set(downloadId, info)
+  if (!hasSessionStorage()) return
+  try {
+    chrome.storage.session.get(SESSION_DOWNLOADS_KEY, (data) => {
+      if (chrome.runtime?.lastError) return
+      const current =
+        data && typeof data[SESSION_DOWNLOADS_KEY] === 'object' && data[SESSION_DOWNLOADS_KEY]
+          ? { ...data[SESSION_DOWNLOADS_KEY] }
+          : {}
+      current[String(downloadId)] = info
+      chrome.storage.session.set({ [SESSION_DOWNLOADS_KEY]: current }, () => {
+        void chrome.runtime?.lastError
+      })
+    })
+  } catch {}
+}
+
+/** @param {number} downloadId @returns {Promise<{ requestId?: string, tabId?: number, url: string } | null>} */
+function takeTrackedDownload(downloadId) {
+  const inMem = trackedDownloadsById.get(downloadId) || null
+  trackedDownloadsById.delete(downloadId)
+  if (!hasSessionStorage()) {
+    return Promise.resolve(inMem)
+  }
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.session.get(SESSION_DOWNLOADS_KEY, (data) => {
+        if (chrome.runtime?.lastError) {
+          resolve(inMem)
+          return
+        }
+        const current =
+          data && typeof data[SESSION_DOWNLOADS_KEY] === 'object' && data[SESSION_DOWNLOADS_KEY]
+            ? { ...data[SESSION_DOWNLOADS_KEY] }
+            : null
+        const stored = current ? current[String(downloadId)] || null : null
+        if (current && Object.hasOwn(current, String(downloadId))) {
+          delete current[String(downloadId)]
+          chrome.storage.session.set({ [SESSION_DOWNLOADS_KEY]: current }, () => {
+            void chrome.runtime?.lastError
+          })
+        }
+        resolve(inMem || stored)
+      })
+    } catch {
+      resolve(inMem)
+    }
+  })
+}
+
+function markDownloadSettled(downloadId) {
+  if (settledDownloadIds.size >= 500) {
+    const oldest = settledDownloadIds.values().next().value
+    if (oldest !== undefined) settledDownloadIds.delete(oldest)
+  }
+  settledDownloadIds.add(downloadId)
+}
+
+/**
+ * @param {number | undefined} tabId
+ * @param {{ downloadId: number, requestId?: string, url: string, status: 'complete' | 'interrupted', error?: string }} payload
+ */
+function notifyTabDownloadStatus(tabId, payload) {
+  if (typeof tabId !== 'number' || typeof chrome === 'undefined') return
+  if (typeof chrome.tabs?.sendMessage !== 'function') return
+  try {
+    chrome.tabs.sendMessage(tabId, { type: 'DOWNLOAD_STATUS', ...payload }, () => {
+      void chrome.runtime?.lastError
+    })
+  } catch {}
+}
 
 /** How long a request may wait for the browser before it is failed. */
 const PENDING_DOWNLOAD_TIMEOUT_MS = 60000
@@ -531,11 +623,33 @@ function startDownloadEntry(urlState, entry) {
       }
 
       entry.downloadId = downloadId
+      const trackingInfo = {
+        requestId: entry.requestId,
+        tabId: entry.tabId,
+        url: entry.url,
+      }
+      const earlyTerminal = earlyTerminalById.get(downloadId)
+      if (earlyTerminal) {
+        earlyTerminalById.delete(downloadId)
+        markDownloadSettled(downloadId)
+      } else {
+        trackActiveDownload(downloadId, trackingInfo)
+      }
+
       if (!hasOnDeterminingFilenameSupport) {
-        // The request is accepted; file naming and completion are not tracked
+        // The request is accepted; file naming is not tracked
         if (entry.watchdogTimer) clearTimeout(entry.watchdogTimer)
         respondToEntry(entry, { success: true, downloadId })
         advanceUrlQueue(entry.url, entry)
+        if (earlyTerminal) {
+          notifyTabDownloadStatus(entry.tabId, {
+            downloadId,
+            requestId: entry.requestId,
+            url: entry.url,
+            status: earlyTerminal.status,
+            error: earlyTerminal.error,
+          })
+        }
         return
       }
 
@@ -546,6 +660,15 @@ function startDownloadEntry(urlState, entry) {
       }
 
       respondToEntry(entry, { success: true, downloadId })
+      if (earlyTerminal) {
+        notifyTabDownloadStatus(entry.tabId, {
+          downloadId,
+          requestId: entry.requestId,
+          url: entry.url,
+          status: earlyTerminal.status,
+          error: earlyTerminal.error,
+        })
+      }
     },
   )
 }
@@ -670,8 +793,78 @@ if (hasOnDeterminingFilenameSupport) {
   })
 }
 
-function handleDownloadMedia(message, sendResponse) {
-  const { url, filename, subfolder } = message
+if (
+  typeof chrome !== 'undefined' &&
+  typeof chrome.downloads?.onChanged?.addListener === 'function'
+) {
+  chrome.downloads.onChanged.addListener((delta) => {
+    const downloadId = delta?.id
+    const nextState = delta?.state?.current
+    if (typeof downloadId !== 'number') return
+    if (nextState !== 'complete' && nextState !== 'interrupted') return
+    if (settledDownloadIds.has(downloadId)) return
+
+    const resolveItem =
+      typeof chrome.downloads?.search === 'function'
+        ? new Promise((resolve) => {
+            try {
+              chrome.downloads.search({ id: downloadId }, (items) => {
+                if (chrome.runtime?.lastError) {
+                  resolve(null)
+                  return
+                }
+                resolve(Array.isArray(items) && items.length > 0 ? items[0] : null)
+              })
+            } catch {
+              resolve(null)
+            }
+          })
+        : Promise.resolve(null)
+
+    Promise.all([takeTrackedDownload(downloadId), resolveItem]).then(([tracked, item]) => {
+      if (settledDownloadIds.has(downloadId)) return
+      const extId = chrome.runtime?.id
+      if (item && extId && item.byExtensionId && item.byExtensionId !== extId) {
+        return
+      }
+      if (!tracked && (!item || !extId || item.byExtensionId !== extId)) {
+        return
+      }
+
+      let status = /** @type {'complete' | 'interrupted'} */ (nextState)
+      let error =
+        nextState === 'interrupted'
+          ? delta.error?.current || item?.error || 'Download interrupted'
+          : undefined
+
+      if (status === 'complete' && item && item.bytesReceived === 0 && item.fileSize === 0) {
+        status = 'interrupted'
+        error = 'Empty downloaded file'
+      }
+
+      if (!tracked) {
+        if (earlyTerminalById.size >= 200) {
+          const oldest = earlyTerminalById.keys().next().value
+          if (oldest !== undefined) earlyTerminalById.delete(oldest)
+        }
+        earlyTerminalById.set(downloadId, { status, error, url: item?.url })
+        return
+      }
+
+      markDownloadSettled(downloadId)
+      notifyTabDownloadStatus(tracked.tabId, {
+        downloadId,
+        requestId: tracked.requestId,
+        url: tracked.url || item?.url || '',
+        status,
+        error,
+      })
+    })
+  })
+}
+
+function handleDownloadMedia(message, sendResponse, sender) {
+  const { url, filename, subfolder, requestId } = message
   if (typeof url !== 'string' || !url.startsWith('https://')) {
     sendResponse({ success: false, error: 'Invalid media URL' })
     return
@@ -709,6 +902,8 @@ function handleDownloadMedia(message, sendResponse) {
     sendResponse,
     responded: false,
     determined: false,
+    requestId: typeof requestId === 'string' ? requestId : undefined,
+    tabId: typeof sender?.tab?.id === 'number' ? sender.tab.id : undefined,
   }
 
   let urlState = downloadQueuesByUrl.get(url)

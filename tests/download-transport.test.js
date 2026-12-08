@@ -236,3 +236,134 @@ describe('Download transport: filename bookkeeping requires onDeterminingFilenam
     expect(background.chrome.downloads.download.mock.calls[1][0].filename).toBe('two.mp4')
   })
 })
+
+describe('Download transport: terminal completion and interruption tracking', () => {
+  test('notifies the originating tab when onChanged reports complete with nonzero bytes', async () => {
+    const background = await bootBackground()
+    background.downloadItems.set(1, {
+      id: 1,
+      byExtensionId: 'test-extension',
+      bytesReceived: 4096,
+      fileSize: 4096,
+      url: MEDIA_URL,
+    })
+
+    const response = await background.send(
+      { type: 'DOWNLOAD_MEDIA', requestId: 'req-1', url: MEDIA_URL, filename: 'clip.mp4' },
+      { tab: { id: 42 } },
+    )
+    expect(response).toEqual({ success: true, downloadId: 1 })
+    expect(background.chrome.tabs.sendMessage).not.toHaveBeenCalled()
+
+    background.fireOnChanged({ id: 1, state: { current: 'complete' } })
+    await new Promise((r) => setTimeout(r, 10))
+
+    expect(background.chrome.tabs.sendMessage).toHaveBeenCalledTimes(1)
+    expect(background.chrome.tabs.sendMessage.mock.calls[0][0]).toBe(42)
+    expect(background.chrome.tabs.sendMessage.mock.calls[0][1]).toEqual({
+      type: 'DOWNLOAD_STATUS',
+      downloadId: 1,
+      requestId: 'req-1',
+      url: MEDIA_URL,
+      status: 'complete',
+      error: undefined,
+    })
+  })
+
+  test('notifies the originating tab with the browser error when onChanged reports interrupted', async () => {
+    const background = await bootBackground()
+    background.downloadItems.set(1, {
+      id: 1,
+      byExtensionId: 'test-extension',
+      bytesReceived: 0,
+      fileSize: 0,
+      error: 'SERVER_UNAUTHORIZED',
+      url: MEDIA_URL,
+    })
+
+    await background.send(
+      { type: 'DOWNLOAD_MEDIA', requestId: 'req-2', url: MEDIA_URL, filename: 'clip.mp4' },
+      { tab: { id: 99 } },
+    )
+
+    background.fireOnChanged({
+      id: 1,
+      state: { current: 'interrupted' },
+      error: { current: 'SERVER_UNAUTHORIZED' },
+    })
+    await new Promise((r) => setTimeout(r, 10))
+
+    expect(background.chrome.tabs.sendMessage).toHaveBeenCalledTimes(1)
+    expect(background.chrome.tabs.sendMessage.mock.calls[0][1]).toEqual({
+      type: 'DOWNLOAD_STATUS',
+      downloadId: 1,
+      requestId: 'req-2',
+      url: MEDIA_URL,
+      status: 'interrupted',
+      error: 'SERVER_UNAUTHORIZED',
+    })
+  })
+
+  test('ignores unrelated browser downloads and deduplicates repeated terminal events', async () => {
+    const background = await bootBackground()
+    background.downloadItems.set(77, {
+      id: 77,
+      byExtensionId: 'other-extension',
+      bytesReceived: 100,
+      url: 'https://example.com/file.bin',
+    })
+    background.fireOnChanged({ id: 77, state: { current: 'complete' } })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(background.chrome.tabs.sendMessage).not.toHaveBeenCalled()
+
+    background.downloadItems.set(1, {
+      id: 1,
+      byExtensionId: 'test-extension',
+      bytesReceived: 512,
+      url: MEDIA_URL,
+    })
+    await background.send(
+      { type: 'DOWNLOAD_MEDIA', requestId: 'req-3', url: MEDIA_URL, filename: 'clip.mp4' },
+      { tab: { id: 12 } },
+    )
+    background.fireOnChanged({ id: 1, state: { current: 'complete' } })
+    background.fireOnChanged({ id: 1, state: { current: 'complete' } })
+    await new Promise((r) => setTimeout(r, 10))
+
+    expect(background.chrome.tabs.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  test('recovers active download tracking from session storage after MV3 service-worker suspension', async () => {
+    const background = await bootBackground({
+      sessionStorage: {
+        cpftActiveDownloads: {
+          55: { requestId: 'req-sw-55', tabId: 77, url: MEDIA_URL },
+        },
+      },
+    })
+    background.downloadItems.set(55, {
+      id: 55,
+      byExtensionId: 'test-extension',
+      bytesReceived: 2048,
+      fileSize: 2048,
+      url: MEDIA_URL,
+    })
+
+    background.fireOnChanged({ id: 55, state: { current: 'complete' } })
+    await new Promise((r) => setTimeout(r, 10))
+
+    expect(background.chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      77,
+      {
+        type: 'DOWNLOAD_STATUS',
+        downloadId: 55,
+        requestId: 'req-sw-55',
+        url: MEDIA_URL,
+        status: 'complete',
+        error: undefined,
+      },
+      expect.any(Function),
+    )
+    expect(background.sessionStorage.cpftActiveDownloads['55']).toBeUndefined()
+  })
+})

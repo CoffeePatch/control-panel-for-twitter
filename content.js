@@ -150,7 +150,7 @@ window.addEventListener('message', (event) => {
 document.addEventListener('cpftDownloadMedia', (event) => {
   const data = /** @type {any} */ (event).detail
   if (!data || typeof data !== 'object') return
-  const { url, filename, subfolder } = data
+  const { url, filename, subfolder, requestId } = data
   if (typeof url !== 'string' || !url.startsWith('https://')) return
 
   try {
@@ -174,6 +174,7 @@ document.addEventListener('cpftDownloadMedia', (event) => {
   chrome.runtime.sendMessage(
     {
       type: 'DOWNLOAD_MEDIA',
+      requestId,
       url,
       filename,
       subfolder,
@@ -183,7 +184,7 @@ document.addEventListener('cpftDownloadMedia', (event) => {
         console.error('[CPFT] Download error:', chrome.runtime.lastError.message)
         document.dispatchEvent(
           new CustomEvent('cpftDownloadResult', {
-            detail: { url, success: false, error: chrome.runtime.lastError.message },
+            detail: { requestId, url, success: false, error: chrome.runtime.lastError.message },
           }),
         )
         return
@@ -193,13 +194,20 @@ document.addEventListener('cpftDownloadMedia', (event) => {
         console.error('[CPFT] Download rejected:', response.error || 'unknown error')
         document.dispatchEvent(
           new CustomEvent('cpftDownloadResult', {
-            detail: { url, success: false, error: response.error || 'Download rejected' },
+            detail: {
+              requestId,
+              url,
+              success: false,
+              error: response.error || 'Download rejected',
+            },
           }),
         )
         return
       }
       document.dispatchEvent(
-        new CustomEvent('cpftDownloadResult', { detail: { url, success: true } }),
+        new CustomEvent('cpftDownloadResult', {
+          detail: { requestId, url, success: true, downloadId: response?.downloadId },
+        }),
       )
     },
   )
@@ -257,8 +265,22 @@ document.addEventListener('cpftReverseSearch', (event) => {
   )
 })
 
-// Respond to background requests for last right-clicked media or fallback tab-crop
+// Respond to background requests for download status, context media, or tab-crop
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === 'DOWNLOAD_STATUS') {
+    document.dispatchEvent(
+      new CustomEvent('cpftDownloadStatus', {
+        detail: {
+          downloadId: message.downloadId,
+          requestId: message.requestId,
+          url: message.url,
+          status: message.status,
+          error: message.error,
+        },
+      }),
+    )
+    return false
+  }
   if (message?.type === 'GET_LAST_CONTEXT_MEDIA') {
     let resolved = false
     const onResponse = (event) => {

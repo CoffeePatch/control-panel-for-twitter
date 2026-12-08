@@ -155,10 +155,10 @@ describe('Page script: xweb generic timeline download buttons', () => {
 })
 
 describe('Page script: download button feedback', () => {
-  test('only reports success once the extension confirms the download', async () => {
+  test('shows Downloading on initiation and only reports complete after terminal status', async () => {
     const app = await bootApp({
       settings: { downloadMedia: true },
-      downloadResponse: { success: true },
+      downloadResponse: { success: true, downloadId: 10 },
     })
     const timeline = mountTimeline(app.document, [{ author: 'alice', id: '1001' }])
     const $button = await waitFor(
@@ -167,12 +167,25 @@ describe('Page script: download button feedback', () => {
     )
 
     click($button)
-    // Submission is synchronous; success is only claimed after the response
     expect($button.disabled).toBe(true)
 
-    await waitFor(() => $button.getAttribute('class').includes('cpft_success'), 'success state')
-    expect(buttonTitle($button)).toBe('Download started')
+    await waitFor(() => buttonTitle($button) === 'Downloading...', 'downloading state')
+    expect($button.getAttribute('class')).toContain('cpft_loading')
+    expect($button.getAttribute('class')).not.toContain('cpft_success')
     expect(app.sentMessages).toHaveLength(1)
+
+    app.document.dispatchEvent({
+      type: 'cpftDownloadStatus',
+      detail: {
+        downloadId: 10,
+        requestId: app.sentMessages[0].requestId,
+        url: app.sentMessages[0].url,
+        status: 'complete',
+      },
+    })
+
+    await waitFor(() => $button.getAttribute('class').includes('cpft_success'), 'complete state')
+    expect(buttonTitle($button)).toBe('Download complete')
   })
 
   test('reports a refused download as a failure', async () => {
@@ -190,7 +203,7 @@ describe('Page script: download button feedback', () => {
     click($button)
     await waitFor(() => $button.getAttribute('class').includes('cpft_error'), 'error state')
 
-    expect(buttonTitle($button)).toBe('Download failed')
+    expect(buttonTitle($button)).toBe('Download failed: Unauthorized download host: evil.example')
     // The button recovers so the user can retry: no permanent spinner
     await vi.advanceTimersByTimeAsync(3000)
     expect($button.disabled).toBe(false)
@@ -210,7 +223,7 @@ describe('Page script: download button feedback', () => {
 
     click($button)
     await waitFor(() => $button.getAttribute('class').includes('cpft_error'), 'error state')
-    expect(buttonTitle($button)).toBe('Download failed')
+    expect(buttonTitle($button)).toBe('Download failed: Extension context invalidated')
   })
 
   test('re-enables the button when the Tweet has no resolvable media', async () => {
@@ -242,7 +255,7 @@ describe('Page script: download button feedback', () => {
   test('does not miss a result that arrives synchronously', async () => {
     const app = await bootApp({
       settings: { downloadMedia: true },
-      downloadResponse: { success: true },
+      downloadResponse: { success: true, downloadId: 21 },
     })
     // The bridge answers before requestMediaDownloads returns, as a fast
     // background service worker can
@@ -250,7 +263,24 @@ describe('Page script: download button feedback', () => {
     app.document.dispatchEvent = (event) => {
       dispatch(event)
       if (event.type === 'cpftDownloadMedia') {
-        dispatch({ type: 'cpftDownloadResult', detail: { url: event.detail.url, success: true } })
+        dispatch({
+          type: 'cpftDownloadResult',
+          detail: {
+            requestId: event.detail.requestId,
+            url: event.detail.url,
+            success: true,
+            downloadId: 21,
+          },
+        })
+        dispatch({
+          type: 'cpftDownloadStatus',
+          detail: {
+            downloadId: 21,
+            requestId: event.detail.requestId,
+            url: event.detail.url,
+            status: 'complete',
+          },
+        })
       }
     }
 
@@ -262,9 +292,11 @@ describe('Page script: download button feedback', () => {
 
     click($button)
     await waitFor(() => $button.getAttribute('class').includes('cpft_success'), 'success state')
+    expect(buttonTitle($button)).toBe('Download complete')
   })
 
-  test('submits every media item of a multi-media Tweet', async () => {
+  test('submits every media item of a multi-media Tweet and waits for all to complete', async () => {
+    let nextId = 30
     const app = await bootApp({
       settings: { downloadMedia: true },
       downloadResponse: { success: true },
@@ -282,6 +314,21 @@ describe('Page script: download button feedback', () => {
       'download button',
     )
     click($button)
+    await waitFor(() => app.sentMessages.length === 2, 'two download submissions')
+    await waitFor(() => buttonTitle($button) === 'Downloading...', 'downloading state')
+
+    for (const msg of app.sentMessages) {
+      app.document.dispatchEvent({
+        type: 'cpftDownloadStatus',
+        detail: {
+          downloadId: nextId++,
+          requestId: msg.requestId,
+          url: msg.url,
+          status: 'complete',
+        },
+      })
+    }
+
     await waitFor(() => $button.getAttribute('class').includes('cpft_success'), 'success state')
 
     const urls = app.sentMessages.map((message) => message.url).sort()
@@ -450,5 +497,194 @@ describe('Page script: quote Tweet download controls', () => {
     const { $quoteCard } = await mountQuote(app, { media: true, quote: { media: true } })
 
     expect($quoteCard).toBeNull()
+  })
+})
+
+describe('Page script: image URL normalization and two-phase failure regressions', () => {
+  test('preserves PNG, JPEG, WebP, query params, and avoids corrupting non-X or malformed URLs', async () => {
+    const app = await bootApp({
+      settings: { downloadMedia: true },
+      downloadResponse: { success: true },
+    })
+    const timeline = mountTimeline(app.document, [{ author: 'alice', id: '1001', media: false }])
+    const $tweet = timeline.tweets[0]
+    const $photos = [
+      'https://pbs.twimg.com/media/HY5nj8UaUAAZO5r.png',
+      'https://pbs.twimg.com/media/HQtAHD-bsAApn7P.jpg',
+      'https://pbs.twimg.com/media/WebpAsset.webp',
+      'https://pbs.twimg.com/media/QueryAsset?format=png&name=small&tag=1',
+      'https://pbs.twimg.com/media/NoNameParam?format=webp',
+    ]
+    for (const src of $photos) {
+      const img = app.document.createElement('img')
+      img.setAttribute('src', src)
+      $tweet.appendChild(img)
+    }
+
+    const $button = await waitFor(
+      () => $tweet.querySelector(`${DOWNLOAD_BUTTON} button`),
+      'download button',
+    )
+    click($button)
+    await waitFor(() => app.sentMessages.length === 5, '5 normalized image downloads')
+
+    expect(app.sentMessages.map((m) => [m.url, m.filename.split('.').pop()])).toEqual([
+      ['https://pbs.twimg.com/media/HY5nj8UaUAAZO5r.png?format=png&name=orig', 'png'],
+      ['https://pbs.twimg.com/media/HQtAHD-bsAApn7P.jpg?format=jpg&name=orig', 'jpg'],
+      ['https://pbs.twimg.com/media/WebpAsset.webp?format=webp&name=orig', 'webp'],
+      ['https://pbs.twimg.com/media/QueryAsset?format=png&name=orig&tag=1', 'png'],
+      ['https://pbs.twimg.com/media/NoNameParam?format=webp&name=orig', 'webp'],
+    ])
+  })
+
+  test('reports interrupted downloads with the actual browser error reason', async () => {
+    const app = await bootApp({
+      settings: { downloadMedia: true },
+      downloadResponse: { success: true, downloadId: 88 },
+    })
+    const timeline = mountTimeline(app.document, [{ author: 'alice', id: '1001' }])
+    const $button = await waitFor(
+      () => timeline.tweets[0].querySelector(`${DOWNLOAD_BUTTON} button`),
+      'download button',
+    )
+
+    click($button)
+    await waitFor(() => buttonTitle($button) === 'Downloading...', 'downloading state')
+
+    app.document.dispatchEvent({
+      type: 'cpftDownloadStatus',
+      detail: {
+        downloadId: 88,
+        requestId: app.sentMessages[0].requestId,
+        url: app.sentMessages[0].url,
+        status: 'interrupted',
+        error: 'SERVER_UNAUTHORIZED',
+      },
+    })
+
+    await waitFor(() => $button.getAttribute('class').includes('cpft_error'), 'error state')
+    expect(buttonTitle($button)).toBe('Download failed: SERVER_UNAUTHORIZED')
+  })
+
+  test('tracks concurrent downloads of the same URL independently and handles early completion race', async () => {
+    const app = await bootApp({
+      settings: { downloadMedia: true },
+      downloadResponse: { success: true },
+    })
+    const timeline = mountTimeline(app.document, [
+      { author: 'alice', id: '1001' },
+      { author: 'bob', id: '2002' },
+    ])
+    // Make second tweet point to the same media URL as first tweet
+    const img2 = timeline.tweets[1].querySelector('img[src*="pbs.twimg.com/media/"]')
+    img2.setAttribute('src', 'https://pbs.twimg.com/media/1001.jpg')
+
+    const $btn1 = await waitFor(
+      () => timeline.tweets[0].querySelector(`${DOWNLOAD_BUTTON} button`),
+      'btn1',
+    )
+    const $btn2 = await waitFor(
+      () => timeline.tweets[1].querySelector(`${DOWNLOAD_BUTTON} button`),
+      'btn2',
+    )
+
+    click($btn1)
+    click($btn2)
+    await waitFor(() => app.sentMessages.length === 2, 'two concurrent submissions')
+    expect(app.sentMessages[0].requestId).not.toBe(app.sentMessages[1].requestId)
+
+    // Complete first request only; second button must remain Downloading...
+    app.document.dispatchEvent({
+      type: 'cpftDownloadStatus',
+      detail: {
+        requestId: app.sentMessages[0].requestId,
+        url: app.sentMessages[0].url,
+        status: 'complete',
+      },
+    })
+    await waitFor(() => $btn1.getAttribute('class').includes('cpft_success'), 'btn1 complete')
+    expect(buttonTitle($btn2)).toBe('Downloading...')
+
+    // Complete second request
+    app.document.dispatchEvent({
+      type: 'cpftDownloadStatus',
+      detail: {
+        requestId: app.sentMessages[1].requestId,
+        url: app.sentMessages[1].url,
+        status: 'complete',
+      },
+    })
+    await waitFor(() => $btn2.getAttribute('class').includes('cpft_success'), 'btn2 complete')
+  })
+
+  test('handles early completion arriving before cpftDownloadResult', async () => {
+    const app = await bootApp({
+      settings: { downloadMedia: true },
+      downloadResponse: { success: true, downloadId: 501 },
+    })
+    const dispatch = app.document.dispatchEvent.bind(app.document)
+    app.document.dispatchEvent = (event) => {
+      if (event.type === 'cpftDownloadMedia') {
+        // Fire terminal status BEFORE cpftDownloadResult
+        dispatch({
+          type: 'cpftDownloadStatus',
+          detail: {
+            downloadId: 501,
+            requestId: event.detail.requestId,
+            url: event.detail.url,
+            status: 'complete',
+          },
+        })
+      }
+      dispatch(event)
+    }
+
+    const timeline = mountTimeline(app.document, [{ author: 'alice', id: '1001' }])
+    const $button = await waitFor(
+      () => timeline.tweets[0].querySelector(`${DOWNLOAD_BUTTON} button`),
+      'download button',
+    )
+    click($button)
+    await waitFor(() => $button.getAttribute('class').includes('cpft_success'), 'early complete')
+    expect(buttonTitle($button)).toBe('Download complete')
+  })
+
+  test('reports partial failure when one file of a multi-file Tweet is interrupted', async () => {
+    const app = await bootApp({
+      settings: { downloadMedia: true },
+      downloadResponse: { success: true },
+    })
+    const timeline = mountTimeline(app.document, [{ author: 'alice', id: '1001' }])
+    const $tweet = timeline.tweets[0]
+    const $media = $tweet.querySelector('[data-testid="tweetPhoto"]')
+    const secondImage = app.document.createElement('img')
+    secondImage.setAttribute('src', 'https://pbs.twimg.com/media/1001b.png')
+    $media.appendChild(secondImage)
+
+    const $button = await waitFor(
+      () => $tweet.querySelector(`${DOWNLOAD_BUTTON} button`),
+      'download button',
+    )
+    click($button)
+    await waitFor(() => app.sentMessages.length === 2, 'two submissions')
+
+    app.document.dispatchEvent({
+      type: 'cpftDownloadStatus',
+      detail: { requestId: app.sentMessages[0].requestId, status: 'complete' },
+    })
+    // Still downloading the second file
+    expect($button.getAttribute('class')).not.toContain('cpft_success')
+    expect($button.getAttribute('class')).not.toContain('cpft_error')
+
+    app.document.dispatchEvent({
+      type: 'cpftDownloadStatus',
+      detail: {
+        requestId: app.sentMessages[1].requestId,
+        status: 'interrupted',
+        error: 'SERVER_UNAUTHORIZED',
+      },
+    })
+    await waitFor(() => $button.getAttribute('class').includes('cpft_error'), 'partial error')
+    expect(buttonTitle($button)).toBe('Downloaded 1 of 2 files')
   })
 })

@@ -10,6 +10,12 @@ import { installContentGlobals } from './helpers/dom.js'
 async function bootContentScript(options = {}) {
   const env = installContentGlobals(options)
   const results = []
+  const onMessageListeners = []
+  const origAddListener = env.chrome.runtime.onMessage.addListener
+  env.chrome.runtime.onMessage.addListener = (listener) => {
+    onMessageListeners.push(listener)
+    return origAddListener(listener)
+  }
   env.document.addEventListener('cpftDownloadResult', (event) => results.push(event.detail))
 
   vi.resetModules()
@@ -18,7 +24,7 @@ async function bootContentScript(options = {}) {
   // @ts-expect-error content scripts are not ES modules
   await import('../content.js')
 
-  return { env, results }
+  return { env, results, onMessageListeners }
 }
 
 /** @param {any} env @param {any} detail */
@@ -33,6 +39,7 @@ describe('Content bridge: download results reported to the page script', () => {
     })
 
     requestDownload(env, {
+      requestId: 'req-1',
       url: 'https://video.twimg.com/clip.mp4',
       filename: 'clip.mp4',
       subfolder: '',
@@ -41,11 +48,50 @@ describe('Content bridge: download results reported to the page script', () => {
     expect(env.sentMessages).toHaveLength(1)
     expect(env.sentMessages[0]).toEqual({
       type: 'DOWNLOAD_MEDIA',
+      requestId: 'req-1',
       url: 'https://video.twimg.com/clip.mp4',
       filename: 'clip.mp4',
       subfolder: '',
     })
-    expect(results).toEqual([{ url: 'https://video.twimg.com/clip.mp4', success: true }])
+    expect(results).toEqual([
+      {
+        requestId: 'req-1',
+        url: 'https://video.twimg.com/clip.mp4',
+        success: true,
+        downloadId: 3,
+      },
+    ])
+  })
+
+  test('forwards DOWNLOAD_STATUS messages to the page script as cpftDownloadStatus', async () => {
+    const { env, onMessageListeners } = await bootContentScript()
+    const statuses = []
+    env.document.addEventListener('cpftDownloadStatus', (event) => statuses.push(event.detail))
+
+    for (const listener of onMessageListeners) {
+      listener(
+        {
+          type: 'DOWNLOAD_STATUS',
+          downloadId: 7,
+          requestId: 'req-7',
+          url: 'https://video.twimg.com/clip.mp4',
+          status: 'interrupted',
+          error: 'SERVER_UNAUTHORIZED',
+        },
+        {},
+        () => {},
+      )
+    }
+
+    expect(statuses).toEqual([
+      {
+        downloadId: 7,
+        requestId: 'req-7',
+        url: 'https://video.twimg.com/clip.mp4',
+        status: 'interrupted',
+        error: 'SERVER_UNAUTHORIZED',
+      },
+    ])
   })
 
   test('reports background success:false instead of ignoring it', async () => {
